@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Astra",
-  "short_name": "Astra",
+  "name": "Wave",
+  "short_name": "Wave",
   "description": "A personal AI. Online she thinks with Claude; in Sandbox she runs on this device.",
   "start_url": "./",
   "scope": "./",
