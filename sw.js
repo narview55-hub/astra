@@ -1,7 +1,7 @@
 // Astra's offline helper.
 // It keeps a copy of the app on the phone, so she opens with no signal, and it adds
 // two headers that let the AI engine use more than one processor core.
-const SHELL = 'astra-shell-v3';
+const SHELL = 'astra-shell-v4';
 const FILES = ['./', 'index.html', 'manifest.json', 'icon.png'];
 
 self.addEventListener('install', e => {
