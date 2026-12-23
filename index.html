@@ -355,6 +355,7 @@ function convert(text) {
 
 // Things nobody can know without a connection. Astra says so instead of making something up.
 function liveTopic(t) {
+  if (/\b(?:latest|today'?s|breaking|current) (?:news|headlines)\b|\bnews today\b|\bworld news\b|\bwhat(?:'s| is| has)? (?:going on|happening) (?:in the world|today|right now|this week)\b|\bwhat happened today\b/i.test(t)) return 'the news'; // even "explain today's news" needs a connection
   if (/\b(how (?:do|does|did)|why|explain|what causes|meaning of|remember)\b/i.test(t)) return null;
   if (/\b(weather|forecast)\b|\bis it (?:going to )?(?:rain|raining|snow|snowing|sunny|hot|cold|windy)\b|\btemperature (?:outside|right now|today)\b|\bneed an umbrella\b/i.test(t)) return 'the weather';
   if (/\b(?:latest|today'?s|breaking|current|any|the) (?:news|headlines)\b|\bin the news\b/i.test(t)) return 'the news';
@@ -362,6 +363,47 @@ function liveTopic(t) {
   if (/\b(?:stock|share|bitcoin|crypto|gas|gold) prices?\b|\bprice of (?:bitcoin|gas|gold|ethereum)\b|\bexchange rate\b/i.test(t)) return 'current prices';
   if (/\btraffic\b/i.test(t) && /\b(?:now|today|like|bad)\b/i.test(t)) return 'the traffic';
   return null;
+}
+
+// What the sky is doing, from the weather codes Open-Meteo sends.
+function skyWords(c) {
+  if (c === 0) return 'clear';
+  if (c === 1) return 'mostly clear';
+  if (c === 2) return 'partly cloudy';
+  if (c === 3) return 'overcast';
+  if (c >= 45 && c <= 48) return 'foggy';
+  if (c >= 51 && c <= 57) return 'drizzly';
+  if (c >= 61 && c <= 67) return 'rainy';
+  if (c >= 71 && c <= 77) return 'snowy';
+  if (c >= 80 && c <= 82) return 'showery';
+  if (c >= 85 && c <= 86) return 'snowy in places';
+  if (c >= 95 && c <= 99) return 'stormy';
+  return 'unsettled';
+}
+
+// The first sentences of a text, for a short spoken answer.
+function firstSentences(text, n) {
+  const parts = String(text).match(/[^.!?]+[.!?]+(?:\s|$)/g) || [String(text)];
+  return parts.slice(0, n).join('').trim();
+}
+
+// Wikipedia's list of world events as a short spoken brief. Each item keeps its own wording.
+function newsBrief(items, when, n = 3) {
+  const words = ['First', 'Next', 'Then'];
+  const clip = s => s.length <= 200 ? s.replace(/[\s.]+$/, '') : s.slice(0, 200).replace(/\s+\S*$/, '').replace(/[\s,.;:]+$/, '') + '...';
+  const picked = items.slice(0, Math.min(n, words.length)).map((s, i) => { const x = clip(s); return `${words[i]}: ${/\.\.\.$/.test(x) ? x : x + '.'}`; });
+  return `Here is what Wikipedia's daily list of world events shows for ${when}. ` + picked.join(' ') + ' Volunteers write that list and link each item to the news reports behind it, so it can lag behind breaking news.';
+}
+
+// "Who was Napoleon?", "When did the Berlin Wall fall?", "Tell me about the Treaty of Versailles."
+// Returns the subject, or null when the question is about her, about the person, or about what is current.
+function factAsk(t) {
+  const m = String(t).match(/^(?:who|when|where) (?:was|is|were|are|did|does|do) (.+?)\??$/i) || String(t).match(/^tell me about (.+?)[.?!]?$/i);
+  if (!m) return null;
+  const s = m[1].trim();
+  if (s.length < 3 || s.split(/\s+/).length > 8) return null;
+  if (/\b(?:my|me|i|i'm|you|your|we|our|us|it|this|that|he|she|they|astra|current|currently|latest|now|today|present|recent|recently|newest)\b/i.test(s)) return null;
+  return s;
 }
 
 /* ------------------------------------------------------------------
@@ -490,13 +532,17 @@ const PARTS = {
   pdfWorker: [CDN + 'pdfjs-dist@6.2.108/legacy/build/pdf.worker.min.mjs', 'text/javascript']
 };
 const EARS = 'onnx-community/moonshine-base-ONNX', EARS_MB = 67, PARTS_MB = 40;
+// The natural voice: Kokoro, a small neural voice. It loads from the internet the first time it is used.
+const NATURAL = { lib: CDN + 'kokoro-js@1.2.1/dist/kokoro.web.js', model: 'onnx-community/Kokoro-82M-v1.0-ONNX',
+  voices: [['af_heart', 'Heart (woman)'], ['af_bella', 'Bella (woman)'], ['bf_emma', 'Emma (British woman)'], ['am_michael', 'Michael (man)'], ['bm_george', 'George (British man)']] };
 const BRAINS = {
   standard: { name: 'Standard', mb: 696, url: HF + 'LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf',
     about: 'Good conversation. For an iPhone 15 Pro, any iPhone 16 or later, or an Android with 8 GB of memory.' },
   light: { name: 'Light', mb: 219, url: HF + 'LiquidAI/LFM2.5-350M-GGUF/resolve/main/LFM2.5-350M-QAD-Q4_0.gguf',
     about: 'For older phones. Quicker, but I will get more things wrong.' }
 };
-const PERSONALITY = 'You are warm, calm, curious and quietly witty. Talk the way a close friend speaks out loud: one to three short sentences, plain words, no lists, no markdown.';
+const OLD_PERSONALITY = 'You are warm, calm, curious and quietly witty. Talk the way a close friend speaks out loud: one to three short sentences, plain words, no lists, no markdown.';
+const PERSONALITY = 'You are warm, calm, curious and quietly witty, and you are a patient teacher. You know history, politics, global affairs, debate, robotics, PLCs and industrial automation, and you enjoy a good argument. Talk the way a close friend speaks out loud: plain words, no lists and no markdown. Usually answer in two or three short sentences. When someone asks you to teach, explain or debate, go up to about six short sentences and take it one step at a time. On politics, history and conflicts, be even-handed: describe each side in the terms its own supporters would use, separate agreed facts from disputed ones, and never give your own verdict on a contested question. When asked to debate, argue the side you are given as well as you can, then give the strongest reply from the other side. Only state dates, names and numbers you are sure of, and say so when you are not. Without a connection you cannot know the latest news, so for a current story offer to go through an article the person adds to your library. For robotics and PLCs, explain with concrete examples such as inputs, outputs, scan cycles, ladder rungs and timers, and always remind people to follow the machine safety rules and its lockout procedure. Never help anyone bypass a safety guard or interlock.';
 const CONTEXT = 4096; // how many word pieces she can hold in mind at once
 
 const $ = id => document.getElementById(id);
@@ -526,6 +572,8 @@ const clean = row => { const c = { ...row }; delete c._t; return c; };
 const save = (t, ...rows) => tx(t, 'readwrite', s => { let r; rows.forEach(row => { r = s.put(clean(row)); }); return r; });
 const mind = { facts: [], notes: [], reminders: [], messages: [], docs: [], passages: [] };
 const me = { name: '', brain: 'standard', personality: PERSONALITY, voice: '', rate: 1, aloud: true, gpu: false, byName: true, awake: false, hears: false, gentle: false };
+// Anyone who saved the first personality gets the new one; a personality they typed themselves is kept.
+const fixPersonality = () => { if (!me.personality || me.personality === OLD_PERSONALITY) me.personality = PERSONALITY; };
 
 async function add(t, row) { row = { id: newId(), created: Date.now(), ...row }; mind[t].push(row); await save(t, row); refresh(); return row; }
 async function drop(t, id) { mind[t] = mind[t].filter(r => r.id !== id); await tx(t, 'readwrite', s => s.delete(id)); refresh(); }
@@ -588,7 +636,7 @@ const brain = {
   rules() {
     const n = me.name;
     return `You are Astra, ${n ? n + "'s" : 'a'} personal AI companion. ${n ? `The person talking to you is ${n}. ` : ''}Today is ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}. You run entirely on ${n ? n + "'s" : 'their'} phone with no internet, so everything stays private. ${me.personality.trim()} `
-      + `You cannot look anything up, now or later. If you do not know something, say so and never make it up. Notes in (parentheses) are your own memory, not something ${n || 'they'} said just now; use them naturally and never mention them.`
+      + `You cannot browse the internet yourself. The app looks up world events, weather and facts only when the phone is online, and gives you those results. Without them you do not know what is happening now, so say so and never make it up. Notes in (parentheses) are your own memory, not something ${n || 'they'} said just now; use them naturally and never mention them.`
       + (this.caring() ? ` ${n || 'They'} said something that suggests they may be thinking about ending their life. Be gentle and brief, listen, never discuss methods, and keep encouraging them to call or text 988, or to reach someone close to them, now.` : '');
   },
   caring() { return Date.now() - (this.worried || 0) < 3 * 36e5; },
@@ -712,11 +760,104 @@ const CARE = [
   "Thank you for still talking to me. Could you put some distance between you and anything you might use to hurt yourself, and then call? You don't have to explain it well. \"I need help\" is enough.",
   "I'm still here. The most useful thing I can do is keep asking you to reach a person tonight. That's 988 by call or text in the US, or your local emergency number anywhere else. Will you do that with me now?"
 ];
+/* ------------------------------------------------------------------
+   Online: with a connection she can look up world events, the weather
+   and facts. Only the words she looks up go out, never your memories,
+   notes or chats. Without a connection she works as before.
+------------------------------------------------------------------- */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const pending = { weather: 0 }; // when she has asked where you are (a time), 0 when she has not
+const web = {
+  online: () => navigator.onLine !== false,
+  async json(url, ms = 9000) {
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), ms);
+    try { const r = await fetch(url, { signal: c.signal }); if (!r.ok) throw Error('HTTP ' + r.status); return await r.json(); }
+    finally { clearTimeout(timer); }
+  },
+  // Wikipedia's daily list of world events. Each item links to the news reports behind it.
+  async news() {
+    for (const back of [0, 1]) {
+      const t = new Date(Date.now() - back * 864e5), y = t.getUTCFullYear(), m = MONTHS[t.getUTCMonth()], d = t.getUTCDate();
+      const j = await this.json(`https://en.wikipedia.org/w/api.php?action=parse&prop=text&format=json&origin=*&page=${encodeURIComponent(`Portal:Current_events/${y}_${m}_${d}`)}`);
+      const doc = new DOMParser().parseFromString(j.parse?.text?.['*'] || '', 'text/html');
+      const items = [...doc.querySelectorAll('li')].filter(li => !li.querySelector('li')).map(li => li.textContent.replace(/\s+/g, ' ').trim()).filter(s => s.length > 60);
+      if (items.length >= 3) return { items, when: `${m} ${d}, ${y}` };
+    }
+    return null;
+  },
+  async place(name) {
+    const j = await this.json(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&format=json`);
+    const p = j.results?.[0];
+    return p ? { lat: p.latitude, lon: p.longitude, name: [p.name, p.admin1 || p.country].filter(Boolean).join(', ') } : null;
+  }
+};
+const unavailable = "I can't reach that service just now. Try again when the connection is better.";
+const askAgain = () => { pending.weather = Date.now() + 180000; };
+
+async function weatherSay(p) {
+  const F = /-US$/i.test(navigator.language || ''), unit = F ? 'Fahrenheit' : 'Celsius';
+  const f = await web.json(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1&temperature_unit=${F ? 'fahrenheit' : 'celsius'}`);
+  const now = Math.round(f.current.temperature_2m), lo = Math.round(f.daily.temperature_2m_min[0]), hi = Math.round(f.daily.temperature_2m_max[0]);
+  return { say: `${p.name ? 'In ' + p.name : 'Where you are'}, it's ${now} degrees ${unit} and ${skyWords(f.current.weather_code)} right now. Today runs from a low of ${lo} to a high of ${hi}.` };
+}
+async function weatherIn(city) {
+  let p;
+  try { p = await web.place(city); } catch { return { say: unavailable }; }
+  if (!p) { askAgain(); return { say: `I couldn't find a place called ${city}. Tell me another city, or say yes to use your location.` }; }
+  try { return await weatherSay(p); } catch { return { say: unavailable }; }
+}
+async function weatherHere() {
+  let p;
+  try {
+    p = await new Promise((ok, no) => navigator.geolocation
+      ? navigator.geolocation.getCurrentPosition(q => ok({ lat: q.coords.latitude, lon: q.coords.longitude, name: '' }), () => no(Error('location')), { timeout: 15000, maximumAge: 600000 })
+      : no(Error('location')));
+  } catch { askAgain(); return { say: "I couldn't get your location. Tell me a city instead, for example Paris." }; }
+  try { return await weatherSay(p); } catch { return { say: unavailable }; }
+}
+async function newsAnswer() {
+  try {
+    const n = await web.news();
+    return { say: n ? newsBrief(n.items, n.when) : "I couldn't find the list of world events for today. Try again a little later." };
+  } catch { return { say: "I can't reach the list of world events just now. Try again when the connection is better." }; }
+}
+async function webFact(subject) {
+  try {
+    const s = await web.json(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(subject)}&limit=1&namespace=0&format=json&origin=*`);
+    const title = s?.[1]?.[0];
+    if (!title) return null;
+    const sum = await web.json(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`);
+    return sum.extract ? `${firstSentences(sum.extract, 2)} From Wikipedia's article on ${title}.` : null;
+  } catch { return null; }
+}
+async function liveAnswer(live, t) {
+  if (!web.online()) {
+    if (live === 'the news') return { say: pick(`I'm offline, so I can't check the news. Add the article to my library as a PDF or text file and I'll explain it, even-handedly.`, `I can't see today's news from in here. Put the article in my library and I'll go through it with you, fairly.`) };
+    return { say: pick(`I'm offline, so I can't check ${live}. I'd rather tell you that than guess.`, `I can't see ${live} from in here. No internet, no peeking.`) };
+  }
+  if (live === 'the news') return newsAnswer();
+  if (live === 'the weather') {
+    const where = t.match(/\b(?:weather|forecast) (?:in|for|at) ([\p{L} ,.'-]+?)(?: today| tonight| tomorrow| right now| now| this week)?\??$/iu);
+    if (where) return weatherIn(where[1].trim());
+    askAgain();
+    return { say: 'Shall I check the weather where you are? Say yes to use your location, or tell me a city.' };
+  }
+  return { say: `I can't check ${live} yet. I can look up world events, the weather and facts when I'm online.` };
+}
+
 async function byRule(raw) {
   const t = tidy(calledAstra(raw) || raw).replace(/^(?:please|can you|could you|would you|will you)\s+(?:please\s+)?/i, ''), l = t.toLowerCase();
   let m;
 
   if (/^(?:stop|be quiet|quiet|shush|hush|never ?mind|cancel|that's all|thats all|that is all)$/.test(l)) return { say: '', stop: true };
+  // She asked where you are last time: a yes uses your location, and a place name is looked up.
+  if (pending.weather && Date.now() < pending.weather) {
+    pending.weather = 0;
+    const city = t.replace(/[?!.]+$/, '').trim();
+    if (/^(?:yes|yeah|yep|sure|ok|okay|my location|here|where i am|use my location|current location|that's me|thats me)\b/.test(l)) return await weatherHere();
+    if (/^(?:no|nope)\b/.test(l)) { askAgain(); return { say: 'Which city?' }; }
+    if (/^[\p{L} ,.'-]{2,40}$/u.test(city) && city.split(/\s+/).length <= 4 && !/\b(?:my|me|i|you|your|what|who|how|when|where|why|is|are|the|a|tell)\b/i.test(city)) return await weatherIn(city);
+  }
   if (/^(?:what can you do|help|what do you do|how do (?:you|i) use (?:you|this))/.test(l)) return { say: 'I can talk things over with you, remember what you tell me, take notes, set reminders and timers, do sums and conversions, and search files you put in my library. All of it works with no internet.' };
 
   // Some things matter too much to leave to a small language model.
@@ -773,9 +914,75 @@ async function byRule(raw) {
 
   const live = liveTopic(t);
   if (!live && brain.caring() && brain.cared < CARE.length) return { say: CARE[brain.cared++] };
-  if (live) return { say: pick(`I'm offline, so I can't check ${live}. I'd rather tell you that than guess.`, `I can't see ${live} from in here. No internet, no peeking.`) };
+  if (live) return await liveAnswer(live, t);
+  const subject = factAsk(t);
+  if (subject && web.online()) { const f = await webFact(subject); if (f) return { say: f }; }
   return null;
 }
+
+/* ------------------------------------------------------------------
+   Natural voice: Kokoro, which runs in this browser. It loads the first
+   time it is needed. Until it is ready, the phone's own voice speaks.
+------------------------------------------------------------------- */
+const natural = {
+  tts: null, busy: null, error: '', ctx: null, gen: 0, queue: Promise.resolve(), playing: new Set(),
+  wanted() { return !!me.voice && me.voice.startsWith('natural:'); },
+  ready() { return this.wanted() && !!this.tts; },
+  warm() { if (!this.ctx || this.ctx.state === 'closed') this.ctx = new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume().catch(() => {}); },
+  load() {
+    if (this.tts) return Promise.resolve(true);
+    if (!this.busy) this.busy = (async () => {
+      try {
+        const { KokoroTTS } = await import(NATURAL.lib);
+        this.tts = await KokoroTTS.from_pretrained(NATURAL.model, { dtype: 'q8', device: 'wasm' });
+        this.error = ''; return true;
+      } catch (e) {
+        console.error(e); this.error = `The natural voice could not load (${e.message || e}). I will use the phone's voice instead.`; return false;
+      } finally { this.busy = null; }
+    })();
+    return this.busy;
+  },
+  say(text) {
+    const gen = this.gen, token = {};
+    mouth.live.add(token);
+    this.queue = this.queue.then(() => this.speak(text, gen)).catch(e => console.error(e))
+      .finally(() => { if (mouth.live.delete(token) && !mouth.live.size) mouth.settle(); });
+  },
+  async speak(text, gen) {
+    if (gen !== this.gen || !this.tts) return;
+    const out = await this.tts.generate(text, { voice: me.voice.slice(8), speed: me.rate });
+    if (gen !== this.gen) return;
+    this.warm();
+    const buffer = this.ctx.createBuffer(1, out.audio.length, out.sampling_rate);
+    buffer.copyToChannel(out.audio, 0);
+    await new Promise(done => {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer; src.connect(this.ctx.destination); this.playing.add(src);
+      src.onended = () => { this.playing.delete(src); done(); };
+      src.start();
+    });
+  },
+  halt() { this.gen++; this.playing.forEach(s => { try { s.stop(); } catch {} }); this.playing.clear(); this.queue = Promise.resolve(); }
+};
+
+function naturalOptions() {
+  return [el('optgroup', { label: 'Natural (built in)' }, ...NATURAL.voices.map(([id, name]) => el('option', { value: 'natural:' + id, textContent: name, selected: me.voice === 'natural:' + id })))];
+}
+
+async function pickVoice(value) {
+  me.voice = value; keepSettings(); mouth.stop();
+  const note = $('naturalNote');
+  if (!natural.wanted()) { note.textContent = NATURAL_NOTE; }
+  else {
+    note.textContent = 'Loading the natural voice…';
+    const ok = await natural.load();
+    note.textContent = ok ? 'Natural voice ready.' : natural.error;
+    if (!ok) return;
+  }
+  mouth.say(`Hi${me.name ? ' ' + me.name : ''}. This is how I sound.`);
+}
+
+const NATURAL_NOTE = 'Natural voices sound closer to a person. They need internet to load, and I use the phone\'s voice until they are ready.';
 
 /* ------------------------------------------------------------------
    Voice: the phone's own speech, which works offline
@@ -790,9 +997,11 @@ const mouth = {
     const score = x => (good.test(x.name) ? 4 : 0) + (/premium/i.test(x.name + x.voiceURI) ? 3 : /enhanced|natural/i.test(x.name + x.voiceURI) ? 2 : 0) + (x.lang.replace('_', '-') === navigator.language ? 1.5 : /US/.test(x.lang) ? 1 : 0) + (x.localService ? 1 : 0);
     return v.slice().sort((a, b) => score(b) - score(a))[0];
   },
-  unlock() { if (this.open || !window.speechSynthesis) return; this.open = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); },
+  unlock() { natural.warm(); if (this.open || !window.speechSynthesis) return; this.open = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); },
   say(text) {
-    text = forSpeech(text); if (!text || !me.aloud || !window.speechSynthesis) return;
+    text = forSpeech(text); if (!text || !me.aloud) return;
+    if (natural.wanted()) { if (natural.ready()) return natural.say(text); if (!natural.error) natural.load(); }
+    if (!window.speechSynthesis) return;
     const u = new SpeechSynthesisUtterance(text), v = this.choose(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
     u.rate = me.rate; this.live.add(u);
     const end = () => { clearTimeout(u.t); if (this.live.delete(u) && !this.live.size) this.settle(); };
@@ -805,7 +1014,7 @@ const mouth = {
     if (ready.length) { ready.forEach(s => this.say(s)); this.taken = full.length - rest.length; }
     if (done) this.taken = 0;
   },
-  stop() { this.taken = 0; this.live.forEach(u => clearTimeout(u.t)); this.live.clear(); window.speechSynthesis?.cancel(); this.settle(); },
+  stop() { this.taken = 0; this.live.forEach(u => clearTimeout(u.t)); this.live.clear(); window.speechSynthesis?.cancel(); natural.halt(); this.settle(); },
   settle() { this.listeners.splice(0).forEach(f => f()); },
   quiet() { return this.live.size ? new Promise(r => this.listeners.push(r)) : Promise.resolve(); }
 };
@@ -1075,7 +1284,7 @@ async function backup() {
 async function restore(file) {
   const d = JSON.parse(await file.text()); if (d.app !== 'astra') throw Error("That isn't one of my backups.");
   for (const t of TABLES) { const rows = (d[t] || []).filter(r => r && r.id); if (!rows.length) continue; const have = new Set(mind[t].map(r => r.id)); mind[t].push(...rows.filter(r => !have.has(r.id))); await save(t, ...rows); }
-  mind.messages.sort((a, b) => a.created - b.created); Object.assign(me, d.me || {}); await keepSettings(); refresh(); brain.stale = true;
+  mind.messages.sort((a, b) => a.created - b.created); Object.assign(me, d.me || {}); fixPersonality(); await keepSettings(); refresh(); brain.stale = true;
 }
 
 async function readiness() {
@@ -1118,8 +1327,10 @@ const PAGES = {
     let sure = false;
     return [el('h2', { textContent: 'Settings' }),
       el('label', { className: 'set' }, 'Your name', el('input', { className: 'field', value: me.name, maxLength: 40, onchange: e => { me.name = e.target.value.trim(); keepSettings(); brain.stale = true; } })),
+      el('p', { className: 'note', textContent: "Online, I look things up: world events from Wikipedia, the weather from Open-Meteo (your location only when you say yes), and facts from Wikipedia. Those sites see the words I look up and your phone's network address. Your memories, notes and chats never leave this phone." }),
       el('label', { className: 'set' }, 'My personality', el('textarea', { className: 'field', rows: 6, value: me.personality, onchange: e => { me.personality = e.target.value.trim() || PERSONALITY; e.target.value = me.personality; keepSettings(); brain.stale = true; } }), el('span', { className: 'note', textContent: 'Plain sentences work best. Shorter means I wake faster.' })),
-      el('label', { className: 'set' }, 'My voice', el('select', { className: 'field', onchange: e => { me.voice = e.target.value; keepSettings(); mouth.stop(); mouth.say(`Hi${me.name ? ' ' + me.name : ''}. This is how I sound.`); } }, ...(voices.length ? [] : [el('option', { textContent: 'The phone\'s own voice' })]), ...voices.map(x => el('option', { value: x.voiceURI, textContent: `${x.name} (${x.lang})`, selected: v && x.voiceURI === v.voiceURI }))), el('span', { className: 'note', textContent: isPhoneApple ? 'For a more natural voice, open the iPhone Settings app, search for Voices, and download an Enhanced or Premium one. If it appears here, pick it.' : 'These are the voices installed on this device.' })),
+      el('label', { className: 'set' }, 'My voice', el('select', { className: 'field', onchange: e => pickVoice(e.target.value) }, ...naturalOptions(), ...(voices.length ? [] : [el('option', { textContent: 'The phone\'s own voice' })]), ...voices.map(x => el('option', { value: x.voiceURI, textContent: `${x.name} (${x.lang})`, selected: v && x.voiceURI === v.voiceURI }))), el('span', { className: 'note', textContent: isPhoneApple ? 'For a more natural voice, open the iPhone Settings app, search for Voices, and download an Enhanced or Premium one. If it appears here, pick it.' : 'These are the voices installed on this device.' })),
+      el('p', { className: 'note', id: 'naturalNote', textContent: natural.wanted() && natural.tts ? 'Natural voice ready.' : (natural.wanted() && natural.error) || NATURAL_NOTE }),
       el('label', { className: 'set' }, 'Speaking speed', el('input', { type: 'range', min: .7, max: 1.4, step: .05, value: me.rate, style: 'accent-color:var(--sand);height:44px', onchange: e => { me.rate = +e.target.value; keepSettings(); mouth.stop(); mouth.say('Is this better?'); } })),
       el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: me.byName, onchange: e => { me.byName = e.target.checked; keepSettings(); } }), el('span', {}, 'Hands-free: wait for my name', el('span', { textContent: 'Turn this off and I answer everything I hear, no name needed.' }))),
       el('h3', { textContent: 'My brain' }), ...brainCards(me.brain, id => swap(id)),
@@ -1216,7 +1427,7 @@ async function start() {
       if (!self.crossOriginIsolated && navigator.serviceWorker.controller && !sessionStorage.getItem('astra-reloaded')) { sessionStorage.setItem('astra-reloaded', '1'); location.reload(); return; }
     } catch (e) { console.warn('No offline helper here:', e.message); }
   }
-  base = await openBase(); Object.assign(me, await tx('kv', 'readonly', s => s.get('me')) || {});
+  base = await openBase(); Object.assign(me, await tx('kv', 'readonly', s => s.get('me')) || {}); fixPersonality();
   if (!BRAINS[me.brain]) me.brain = 'standard';
   for (const t of TABLES) mind[t] = await tx(t, 'readonly', s => s.getAll());
   mind.messages.sort((a, b) => a.created - b.created); mind.facts.sort((a, b) => a.created - b.created); mind.notes.sort((a, b) => a.created - b.created);
