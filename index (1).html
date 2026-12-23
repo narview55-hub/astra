@@ -1,0 +1,1496 @@
+<!DOCTYPE html>
+<!--
+  Astra: a personal AI that runs entirely on a phone.
+  Everything is in this one file. sw.js keeps a copy on the phone so she opens with no internet.
+  Her models are open and are downloaded once from Hugging Face; the engines come from jsDelivr.
+  To change her brain, edit BRAINS near the top of the script. To change how she talks, use Settings in the app.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Astra</title>
+<meta name="description" content="Astra is a personal AI that runs entirely on this phone. After one download she works with no internet.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#12343b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Astra">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<style>
+/* Astra's look: a petrol-blue night, sand-coloured stars. Her words are set in a serif, everything else in a rounded sans. */
+:root{color-scheme:dark;--night:#12343b;--deep:#0c272d;--rise:#1d4953;--line:#34656f;--sand:#efcf9e;--bone:#f8f0e3;--mist:#adc8ca;--coral:#ff9d7e;
+--ui:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--her:ui-serif,"New York",Georgia,"Noto Serif",serif;
+--top:env(safe-area-inset-top,0px);--bot:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:var(--night);color:var(--bone);font:16px/1.5 var(--ui);overscroll-behavior:none;-webkit-text-size-adjust:100%}
+body{overflow:hidden}
+[hidden]{display:none!important}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid var(--sand);outline-offset:2px}
+h1,h2,h3,p,ul,fieldset{margin:0;padding:0;border:0}
+ul{list-style:none}
+.main{background:var(--sand);color:var(--night);font-weight:650;border-radius:999px;min-height:52px;padding:0 26px}
+.quiet{border:1.5px solid var(--line);border-radius:999px;min-height:44px;padding:0 18px}
+.main:disabled{opacity:.5}
+.field{width:100%;font-size:17px;font-weight:400;background:var(--deep);border:1.5px solid var(--line);border-radius:16px;padding:12px 15px;-webkit-appearance:none;appearance:none}
+.field:focus-visible{outline:2px solid var(--sand);outline-offset:-1px}
+.field::placeholder{color:var(--mist);opacity:.85}
+.chip{display:block;min-height:44px;margin-top:10px;padding:10px 18px;border:0;border-radius:22px;background:var(--sand);color:#12333a;font:inherit;font-weight:600;cursor:pointer}.chip:disabled{opacity:.5}
+.note{color:var(--mist);font-size:15px}
+.warn{color:var(--coral)}
+#sky{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+
+/* First run */
+#setup{position:relative;height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#setup>div{max-width:540px;margin:0 auto;padding:calc(var(--top) + 24px) 24px calc(var(--bot) + 32px);display:grid;gap:22px}
+#setup svg{width:min(46vw,200px);height:auto;display:block;margin:0 0 0 -8px}
+#setup h1{font:500 clamp(38px,11vw,50px)/1.05 var(--her)}
+#setup .lead{font-size:18px;line-height:1.5}
+#setup label.name{display:grid;gap:8px;font-weight:600}
+.panel{background:var(--rise);border-radius:22px;padding:18px 20px;display:grid;gap:10px}
+.panel h2{font-size:18px;line-height:1.3}
+legend{font-weight:600;padding:0;margin-bottom:8px}
+.brain{display:grid;grid-template-columns:24px 1fr auto;gap:4px 12px;align-items:center;padding:14px 16px;border:1.5px solid var(--line);border-radius:18px;margin-top:10px;cursor:pointer}
+.brain input{width:22px;height:22px;margin:0;accent-color:var(--sand)}
+.brain b{font-weight:650}
+.brain span{color:var(--mist);font-size:15px}
+.brain small{grid-column:2/-1;color:var(--mist);font-size:15px;line-height:1.4}
+.brain:has(input:checked){border-color:var(--sand);background:var(--rise)}
+.bar{height:12px;border-radius:99px;background:var(--deep);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--sand);border-radius:99px;transition:width .3s}
+
+/* Conversation */
+#app{position:relative;display:grid;grid-template-rows:auto 1fr auto;height:100dvh}
+header{display:flex;align-items:center;gap:10px;padding:calc(var(--top) + 10px) 16px 10px 20px}
+header div{flex:1;display:grid;line-height:1.25}
+header strong{font:500 25px/1.1 var(--her)}
+#status{color:var(--mist);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gear{width:44px;height:44px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center}
+#log{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 20px 24px;display:flex;flex-direction:column;gap:20px;outline:0}
+#log>:first-child{margin-top:auto}
+.her{max-width:92%}
+.her p{font:400 20px/1.45 var(--her);white-space:pre-wrap;overflow-wrap:anywhere}
+.her.wait p::after{content:"";display:inline-block;width:.55em;height:.55em;border-radius:50%;background:var(--sand);animation:blink 1s infinite alternate}
+@keyframes blink{to{opacity:.2}}
+.you{align-self:flex-end;max-width:84%;background:var(--rise);border-radius:22px 22px 6px 22px;padding:10px 16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.src{margin-top:8px;color:var(--mist);font-size:14px;line-height:1.45}
+.src q{display:block;white-space:pre-line;color:var(--bone);margin-top:4px;font-size:15px}
+.bell{background:var(--sand);color:var(--night);border-radius:20px;padding:14px 18px;display:flex;gap:12px;align-items:center;justify-content:space-between}
+.bell b{font-weight:650}
+.bell button{border:1.5px solid var(--night);border-radius:99px;min-height:44px;padding:0 16px;font-weight:600}
+.day{align-self:center;color:var(--mist);font-size:14px}
+#chips{display:flex;flex-wrap:wrap;gap:8px}
+#chips button{border:1.5px solid var(--line);border-radius:99px;min-height:44px;padding:0 16px;font-size:15px;background:var(--night)}
+
+footer{background:var(--deep);border-radius:28px 28px 0 0;padding:14px 16px calc(var(--bot) + 12px);display:grid;gap:12px}
+#ask{display:flex;gap:8px;align-items:flex-end}
+#q{flex:1;resize:none;max-height:132px;min-height:48px;line-height:1.35;border-radius:24px;background:var(--night);padding:11px 18px}
+#send{min-height:48px;padding:0 20px}
+.row{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px}
+.row .side{display:grid;justify-items:center;gap:3px;font-size:14px;color:var(--mist);min-height:56px;align-content:center}
+.row .side[aria-pressed=true]{color:var(--sand)}
+.row svg{width:26px;height:26px}
+#talk{width:104px;height:104px;border-radius:50%;background:var(--night);border:2px solid var(--line);position:relative;transition:border-color .2s}
+#talk canvas{width:100px;height:100px;display:block;border-radius:50%}
+body[data-mode=hearing] #talk{border-color:var(--coral)}
+body[data-mode=speaking] #talk,body[data-mode=thinking] #talk{border-color:var(--sand)}
+#hint{text-align:center;color:var(--mist);font-size:15px;min-height:1.5em}
+body.typing .row,body.typing #hint{display:none}
+body.typing footer{padding-bottom:12px}
+
+/* Memory, notes, library, settings */
+dialog{color:inherit;background:var(--night);border:0;padding:0;margin:0;width:100%;max-width:100%;height:100dvh;max-height:100dvh}
+dialog::backdrop{background:rgba(5,18,21,.6)}
+dialog[open]{display:grid;grid-template-rows:auto 1fr}
+.tabs{display:flex;align-items:center;gap:4px;padding:calc(var(--top) + 8px) 6px 8px 8px;background:var(--deep);overflow-x:auto;scrollbar-width:none}
+.tabs [role=tab]{min-height:44px;padding:0 10px;border-radius:99px;color:var(--mist);font-weight:600;font-size:15px;flex:none}
+.tabs [aria-selected=true]{background:var(--rise);color:var(--bone)}
+.tabs .close{margin-left:auto;flex:none;position:sticky;right:-6px;background:var(--deep);min-height:44px;padding:0 10px;color:var(--sand);font-weight:650}
+.page{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:20px 20px calc(var(--bot) + 40px)}
+.page>*{max-width:620px;margin-left:auto;margin-right:auto}
+.page h2{font:500 27px/1.15 var(--her);margin-bottom:6px}
+.page h3{font-size:17px;margin:28px auto 8px}
+.page form.add{display:flex;gap:8px;margin:16px auto}
+.page form.add button{flex:none}
+.items li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--line)}
+.items div{overflow-wrap:anywhere}
+.items small{display:block;color:var(--mist);font-size:14px}
+.items button{flex:none;min-height:44px;padding:0 10px;color:var(--coral);font-weight:600}
+.set{display:grid;gap:8px;margin-top:18px;font-weight:600}
+.set .note,.set input,.set textarea,.set select{font-weight:400}
+.check{display:flex;gap:12px;align-items:flex-start;margin-top:18px;font-weight:600}
+.check input{width:24px;height:24px;margin:0;accent-color:var(--sand);flex:none}
+.check span span{display:block;font-weight:400;color:var(--mist);font-size:15px}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+#ready li{padding:9px 0}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(var(--bot) + 24px);z-index:9;background:var(--bone);color:var(--night);border-radius:18px;padding:14px 18px;font-weight:550;max-width:560px;margin:0 auto}
+@media(min-width:760px){#log,header,footer>*{width:100%;max-width:720px;margin-left:auto;margin-right:auto}footer>*{margin-left:auto;margin-right:auto}dialog{width:min(680px,92vw);height:86vh;margin:auto;border-radius:28px}}
+@media(max-width:385px){.tabs{gap:0}.tabs [role=tab]{font-size:14px;padding:0 8px}.tabs .close{font-size:15px;padding:0 9px}}
+@media(max-height:620px){#talk{width:80px;height:80px}#talk canvas{width:76px;height:76px}#hint{display:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body data-mode="off">
+<canvas id="sky" aria-hidden="true"></canvas>
+
+<section id="setup" hidden>
+  <div>
+    <svg viewBox="60 60 380 380" role="img" aria-label="Astra's stars, shaped like a letter A"><g fill="none" stroke="#efcf9e" stroke-width="5" stroke-linecap="round" opacity=".6"><path d="M256 108 184 284 124 404M256 108 332 266 392 398M184 284 332 266"/></g><g fill="#f6dfb8"><circle cx="256" cy="108" r="26"/><circle cx="184" cy="284" r="14"/><circle cx="332" cy="266" r="17"/><circle cx="124" cy="404" r="21"/><circle cx="392" cy="398" r="18"/></g></svg>
+    <h1>I'm Astra.</h1>
+    <p class="lead">I live on this phone, not in the cloud. After one download I work in airplane mode, and what you tell me stays here.</p>
+
+    <div class="panel" id="homeStep" hidden>
+      <h2>First, put me on your Home Screen</h2>
+      <p>Tap the Share button (on newer iPhones it is behind the ••• button), scroll to Add to Home Screen, then open me from the new icon and carry on there.</p>
+      <p class="note">iPhone keeps that copy separate from the browser, so the download has to happen inside it.</p>
+      <button class="quiet" id="stayHere" type="button">Use me in the browser instead</button>
+    </div>
+
+    <form id="begin">
+      <div style="display:grid;gap:22px">
+        <label class="name">What should I call you?<input class="field" id="firstName" autocomplete="given-name" maxlength="40" placeholder="Your name"></label>
+        <fieldset id="brains"><legend>Choose my brain</legend></fieldset>
+        <p class="warn" id="setupError" role="alert" hidden></p>
+        <button class="main" id="wake">Download and wake me</button>
+        <p class="note" id="size"></p>
+      </div>
+    </form>
+    <div id="progress" hidden style="display:grid;gap:10px">
+      <div class="bar"><i id="fill"></i></div>
+      <p id="stage" role="status">Starting</p>
+      <p class="note">Keep this screen open until I'm awake. You only do this once.</p>
+    </div>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <header>
+    <div><strong>Astra</strong><span id="status" role="status">Waking up</span></div>
+    <button class="quiet" id="memories" type="button">Memory</button>
+    <button id="gear" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+  </header>
+  <main id="log" tabindex="-1" aria-live="polite" aria-label="Conversation with Astra"></main>
+  <footer>
+    <form id="ask">
+      <textarea id="q" class="field" rows="1" placeholder="Write to Astra" aria-label="Write to Astra" enterkeyhint="send"></textarea>
+      <button class="main" id="send">Send</button>
+    </form>
+    <div class="row">
+      <button class="side" id="handsfree" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M8 8.5v7M16 8.5v7M4 11v2M20 11v2"/></svg>Hands-free</button>
+      <button id="talk" type="button" aria-label="Talk to Astra"><canvas id="star" width="200" height="200"></canvas></button>
+      <button class="side" id="aloud" type="button" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9.5v5h3.2L13 18.5v-13L8.200 9.500zM16.500 9a4.200 4.200 0 0 1 0 6"/></svg><span>Voice on</span></button>
+    </div>
+    <p id="hint">Tap my stars and talk</p>
+  </footer>
+</div>
+
+<dialog id="sheet" aria-label="Memory, notes, library and settings">
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-memory" data-tab="memory" type="button">Memory</button>
+    <button role="tab" id="tab-notes" data-tab="notes" type="button">Notes</button>
+    <button role="tab" id="tab-library" data-tab="library" type="button">Library</button>
+    <button role="tab" id="tab-settings" data-tab="settings" type="button">Settings</button>
+    <button class="close" id="shut" type="button">Done</button>
+  </div>
+  <div class="page" id="page" role="tabpanel" tabindex="-1"></div>
+</dialog>
+<div id="toast" role="alert" hidden></div>
+
+<script type="module">
+/* ------------------------------------------------------------------
+   Skills: things Astra does by rule, so they are instant and exact.
+   A small language model is bad at clocks and sums; plain code is not.
+------------------------------------------------------------------- */
+const NUM = Object.fromEntries('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ').map((w, i) => [w, i])
+  .concat('twenty thirty forty fifty sixty seventy eighty ninety'.split(' ').map((w, i) => [w, 20 + i * 10])));
+const DAYS = 'sunday monday tuesday wednesday thursday friday saturday'.split(' ');
+
+// "twenty five" -> "25", "one hundred and twenty" -> "120"
+function digits(text) {
+  const words = text.replace(/\ba (hundred|thousand)\b/gi, 'one $1').replace(/\b(hundred|thousand) and\b/gi, '$1')
+    .replace(/(\d),(?=\d{3}\b)/g, '$1').split(/\s+/);
+  const out = []; let sum = null;
+  const flush = tail => { if (sum !== null) { out.push(sum + (tail || '')); sum = null; } };
+  for (const w of words) {
+    const m = w.match(/^([a-z]+(?:-[a-z]+)?)([.,!?:;]*)$/i), key = m && m[1].toLowerCase();
+    if (key === 'hundred' && sum !== null) { sum *= 100; if (m[2]) flush(m[2]); continue; }
+    if (key === 'thousand' && sum !== null) { sum *= 1000; if (m[2]) flush(m[2]); continue; }
+    const bits = key ? key.split('-') : [];
+    if (bits.length && bits.every(b => b in NUM)) {
+      const v = bits.reduce((a, b) => a + NUM[b], 0);
+      const fits = sum !== null && ((sum >= 100 && sum % 100 === 0 && v < 100) || (sum % 100 >= 20 && sum % 10 === 0 && v > 0 && v < 10));
+      if (fits) sum += v; else { flush(); sum = v; }
+      if (m[2]) flush(m[2]);
+      continue;
+    }
+    flush(); out.push(w);
+  }
+  flush();
+  return out.join(' ');
+}
+
+const tidy = s => s.replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;?!-]+$/g, '').trim();
+const same = (a, b) => a.toDateString() === b.toDateString();
+
+function clock(d) {
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+function when(d, now = new Date()) {
+  const t = new Date(now); t.setDate(t.getDate() + 1);
+  const day = same(d, now) ? 'today' : same(d, t) ? 'tomorrow' : d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  return `${day} at ${clock(d)}`;
+}
+
+// Finds a time in a sentence. Returns { due, rest } where rest is the sentence without the time.
+function parseWhen(text, now = new Date()) {
+  let s = ' ' + digits(text).replace(/\bp\.?\s?m\b\.?/gi, 'pm').replace(/\ba\.\s?m\b\.?/gi, 'am').replace(/(\d)\s?a\.?m\b\.?/gi, '$1 am')
+    .replace(/\bo'?clock\b/gi, '').replace(/\ba couple(?: of)?\b/gi, '2') + ' ';
+  const cut = m => { s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); };
+
+  // "in 10 minutes", "for an hour and a half"
+  const unit = '(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?)';
+  const qty = `(?:\\d+(?:\\.\\d+)?|an?|half an?)`;
+  const span = new RegExp(`\\b(?:in|for|after)\\s+(${qty}\\s*${unit}(?:(?:\\s+and\\s+|\\s*,?\\s+)${qty}\\s*${unit})*(?:\\s+and\\s+a\\s+half)?)\\b`, 'i');
+  let m = s.match(span);
+  if (m) {
+    let ms = 0, last = 0;
+    for (const p of m[1].matchAll(new RegExp(`(${qty})\\s*(${unit})`, 'gi'))) {
+      const q = /^half/i.test(p[1]) ? .5 : /^an?$/i.test(p[1]) ? 1 : parseFloat(p[1]);
+      const u = p[2][0].toLowerCase();
+      last = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 }[u];
+      ms += q * last;
+    }
+    if (/and\s+a\s+half$/i.test(m[1])) ms += last / 2;
+    if (ms > 0) { cut(m); return { due: new Date(now.getTime() + ms), rest: tidy(s) }; }
+  }
+
+  let day = null, part = null, hour = null, min = 0, half = null;
+  if ((m = s.match(/\b(?:(?:on|this|next)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i))) {
+    day = (DAYS.indexOf(m[1].toLowerCase()) - now.getDay() + 7) % 7 || 7; cut(m);
+  }
+  if ((m = s.match(/\b(?:the\s+)?day after tomorrow\b/i))) { day = 2; cut(m); }
+  else if ((m = s.match(/\btomorrow\b/i))) { day = 1; cut(m); }
+  else if ((m = s.match(/\btoday\b/i))) { day = 0; cut(m); }
+  if ((m = s.match(/\b(?:in the |this |at )?(morning|afternoon|evening|tonight|night)\b/i))) { part = m[1].toLowerCase(); cut(m); }
+  if ((m = s.match(/\b(?:at |by |for )?(noon|midday|midnight)\b/i))) { hour = /midnight/i.test(m[1]) ? 0 : 12; half = 'set'; cut(m); if (hour === 0 && !day) day = 1; }
+  else if ((m = s.match(/\b(?:at |by |for |around )?(\d{1,2})(?:[: ](\d{2}))?\s*(am|pm)\b/i))) { hour = +m[1]; min = +(m[2] || 0); half = m[3].toLowerCase(); cut(m); }
+  else if ((m = s.match(/\b(?:at |by |around )(\d{1,2})(?:[: ](\d{2}))?\b/i)) || (m = s.match(/\b(\d{1,2}):(\d{2})\b/))) { hour = +m[1]; min = +(m[2] || 0); cut(m); }
+  if (hour === null && day === null && part === null) return null;
+  if (hour !== null && (hour > 23 || min > 59)) return null;
+
+  const at = (offset, h, mi) => { const d = new Date(now); d.setDate(d.getDate() + offset); d.setHours(h, mi, 0, 0); return d; };
+  const rest = tidy(s);
+  if (hour === null) {
+    const h = { morning: 9, afternoon: 15, evening: 18, tonight: 20, night: 20 }[part] ?? 9;
+    let d = at(day ?? 0, h, 0);
+    if (d <= now) d = day === null || day === 0 ? (part ? (part === 'morning' ? at(1, h, 0) : new Date(now.getTime() + 36e5)) : new Date(now.getTime() + 36e5)) : d;
+    return { due: d, rest };
+  }
+  if (half === 'pm' && hour < 12) hour += 12;
+  else if (half === 'am' && hour === 12) hour = 0;
+  else if (!half && hour <= 12) {
+    if (part) { if (part !== 'morning' && hour < 12) hour += 12; else if (part === 'morning' && hour === 12) hour = 0; }
+    else if (day !== null && day > 0) { if (hour >= 1 && hour <= 6) hour += 12; }
+    else {
+      const h12 = hour % 12;
+      const options = [at(0, h12, min), at(0, h12 + 12, min), at(1, h12, min), at(1, h12 + 12, min)];
+      const d = options.find(o => o > now && o.getHours() >= 7 && o.getHours() < 23) || options.find(o => o > now);
+      return { due: d, rest };
+    }
+  }
+  let d = at(day ?? 0, hour, min);
+  if (d <= now && (day === null || day === 0)) d = at(1, hour, min);
+  return { due: d, rest };
+}
+
+// Arithmetic without eval. Returns a number, or null if this is not a sum.
+function calc(text) {
+  let s = digits(text.toLowerCase()).replace(/^(?:hey\s+)?(?:what(?:'s|\s+is|s)|calculate|compute|how\s+much\s+is|work\s+out|solve)\s+/, '').replace(/[?=.!\s]+$/, '');
+  s = s.replace(/\bpoint\b/g, '.').replace(/(\d)\s+\.\s+(\d)/g, '$1.$2')
+    .replace(/\bsquare root of\b/g, 'sqrt').replace(/\bto the power of\b/g, '^').replace(/\bsquared\b/g, '^2').replace(/\bcubed\b/g, '^3')
+    .replace(/\bplus\b/g, '+').replace(/\bminus\b/g, '-').replace(/\b(?:times|multiplied by)\b|[×x](?=\s*[\d(])/g, '*').replace(/\b(?:divided by|over)\b|÷/g, '/')
+    .replace(/\s*(?:%|\bpercent)\s*of\b/g, ' pct ').replace(/\s*(?:%|\bpercent)\s*off(?: of)?\b/g, ' off ').replace(/\band\b/g, ' ');
+  const tok = s.match(/\d+(?:\.\d+)?|\.\d+|sqrt|pct|off|[-+*/^()]|\S+/g) || [];
+  if (!tok.length || tok.some(t => !/^(?:\d*\.?\d+|sqrt|pct|off|[-+*/^()])$/.test(t))) return null;
+  if (!tok.some(t => /^(?:sqrt|pct|off|[-+*/^])$/.test(t)) || !tok.some(t => /\d/.test(t))) return null;
+  let i = 0;
+  const atom = () => {
+    const t = tok[i++];
+    if (t === '(') { const v = sum(); if (tok[i++] !== ')') throw 0; return v; }
+    if (t === '-') return -power();
+    if (t === 'sqrt') return Math.sqrt(atom());
+    if (t === undefined || !/\d/.test(t)) throw 0;
+    return parseFloat(t);
+  };
+  const power = () => { const b = atom(); return tok[i] === '^' ? (i++, b ** power()) : b; };
+  const share = () => { const a = power(); if (tok[i] === 'pct') { i++; return a / 100 * share(); } if (tok[i] === 'off') { i++; return share() * (1 - a / 100); } return a; };
+  const product = () => { let a = share(); while (tok[i] === '*' || tok[i] === '/') a = tok[i++] === '*' ? a * share() : a / share(); return a; };
+  const sum = () => { let a = product(); while (tok[i] === '+' || tok[i] === '-') a = tok[i++] === '+' ? a + product() : a - product(); return a; };
+  try { const v = sum(); return i === tok.length && isFinite(v) ? v : null; } catch { return null; }
+}
+const neat = v => { const r = Math.abs(v) >= 1e15 || (v !== 0 && Math.abs(v) < 1e-6) ? v.toExponential(4) : +v.toPrecision(10); return typeof r === 'string' ? r : r.toLocaleString('en-US', { maximumFractionDigits: 6 }); };
+
+const UNITS = {};
+[['len', 'mm millimeter millimetre', .001], ['len', 'cm centimeter centimetre', .01], ['len', 'm meter metre', 1], ['len', 'km kilometer kilometre', 1000], ['len', 'in inch inche', .0254], ['len', 'ft foot feet', .3048], ['len', 'yd yard', .9144], ['len', 'mi mile', 1609.344],
+ ['mass', 'g gram', 1], ['mass', 'kg kilogram kilo', 1000], ['mass', 'oz ounce', 28.349523125], ['mass', 'lb pound', 453.59237],
+ ['vol', 'ml milliliter millilitre', 1], ['vol', 'l liter litre', 1000], ['vol', 'cup', 236.5882365], ['vol', 'tbsp tablespoon', 14.78676478], ['vol', 'tsp teaspoon', 4.928921594], ['vol', 'gallon gal', 3785.411784],
+ ['temp', 'c celsius centigrade', 'c'], ['temp', 'f fahrenheit', 'f']].forEach(([kind, names, size]) => names.split(' ').forEach(n => { UNITS[n] = { kind, size, n: names.split(' ')[1] || names }; if (n.length > 2 && !/feet|foot|celsius|fahrenheit|centigrade/.test(n)) UNITS[n + 's'] = UNITS[n]; }));
+
+function convert(text) {
+  const s = digits(text.toLowerCase()).replace(/°|\bdegrees?\b/g, ' ').replace(/[?.!]+$/, '').replace(/(\d)([a-z])/g, '$1 $2').replace(/\s+/g, ' ').trim();
+  let m = s.match(/(-?\d+(?:\.\d+)?)\s+([a-z]+)\s+(?:in|to|into|as)\s+([a-z]+)$/), n, a, b;
+  if (m) [, n, a, b] = m;
+  else if ((m = s.match(/how many ([a-z]+) (?:are |is )?(?:there )?in (-?\d+(?:\.\d+)?|an?) ([a-z]+)$/))) { b = m[1]; n = /^an?$/.test(m[2]) ? 1 : m[2]; a = m[3]; }
+  else return null;
+  const x = UNITS[a], y = UNITS[b]; if (!x || !y || x.kind !== y.kind) return null;
+  n = +n;
+  const v = x.kind === 'temp' ? (x.size === y.size ? n : x.size === 'c' ? n * 9 / 5 + 32 : (n - 32) * 5 / 9) : n * x.size / y.size;
+  const say = (u, q) => u.kind === 'temp' ? 'degrees ' + (u.size === 'c' ? 'Celsius' : 'Fahrenheit') : q === 1 ? u.n : u.n === 'inch' ? 'inches' : u.n === 'foot' ? 'feet' : u.n + 's';
+  const w = +v.toPrecision(5);
+  return `${neat(n)} ${say(x, n)} is ${neat(w)} ${say(y, w)}.`;
+}
+
+// Things nobody can know without a connection. Astra says so instead of making something up.
+function liveTopic(t) {
+  if (/\b(?:latest|today'?s|breaking|current) (?:news|headlines)\b|\bnews today\b|\bworld news\b|\bwhat(?:'s| is| has)? (?:going on|happening) (?:in the world|today|right now|this week)\b|\bwhat happened today\b/i.test(t)) return 'the news'; // even "explain today's news" needs a connection
+  if (/\b(how (?:do|does|did)|why|explain|what causes|meaning of|remember)\b/i.test(t)) return null;
+  if (/\b(weather|forecast)\b|\bis it (?:going to )?(?:rain|raining|snow|snowing|sunny|hot|cold|windy)\b|\btemperature (?:outside|right now|today)\b|\bneed an umbrella\b/i.test(t)) return 'the weather';
+  if (/\b(?:latest|today'?s|breaking|current|any|the) (?:news|headlines)\b|\bin the news\b/i.test(t)) return 'the news';
+  if (/\b(?:score|who won|who'?s winning|did .+ win)\b/i.test(t) && /\b(?:tonight|last night|today|yesterday|game|match|this (?:year|season|week)|super bowl|world cup)\b/i.test(t)) return 'live results';
+  if (/\b(?:stock|share|bitcoin|crypto|gas|gold) prices?\b|\bprice of (?:bitcoin|gas|gold|ethereum)\b|\bexchange rate\b/i.test(t)) return 'current prices';
+  if (/\btraffic\b/i.test(t) && /\b(?:now|today|like|bad)\b/i.test(t)) return 'the traffic';
+  return null;
+}
+
+// What the sky is doing, from the weather codes Open-Meteo sends.
+function skyWords(c) {
+  if (c === 0) return 'clear';
+  if (c === 1) return 'mostly clear';
+  if (c === 2) return 'partly cloudy';
+  if (c === 3) return 'overcast';
+  if (c >= 45 && c <= 48) return 'foggy';
+  if (c >= 51 && c <= 57) return 'drizzly';
+  if (c >= 61 && c <= 67) return 'rainy';
+  if (c >= 71 && c <= 77) return 'snowy';
+  if (c >= 80 && c <= 82) return 'showery';
+  if (c >= 85 && c <= 86) return 'snowy in places';
+  if (c >= 95 && c <= 99) return 'stormy';
+  return 'unsettled';
+}
+
+// The first sentences of a text, for a short spoken answer.
+function firstSentences(text, n) {
+  const parts = String(text).match(/[^.!?]+[.!?]+(?:\s|$)/g) || [String(text)];
+  return parts.slice(0, n).join('').trim();
+}
+
+// Wikipedia's list of world events as a short spoken brief. Each item keeps its own wording.
+function newsBrief(items, when, n = 3) {
+  const words = ['First', 'Next', 'Then'];
+  const clip = s => s.length <= 200 ? s.replace(/[\s.]+$/, '') : s.slice(0, 200).replace(/\s+\S*$/, '').replace(/[\s,.;:]+$/, '') + '...';
+  const picked = items.slice(0, Math.min(n, words.length)).map((s, i) => { const x = clip(s); return `${words[i]}: ${/\.\.\.$/.test(x) ? x : x + '.'}`; });
+  return `Here is what Wikipedia's daily list of world events shows for ${when}. ` + picked.join(' ') + ' Volunteers write that list and link each item to the news reports behind it, so it can lag behind breaking news.';
+}
+
+// "Who was Napoleon?", "When did the Berlin Wall fall?", "Tell me about the Treaty of Versailles."
+// Returns the subject, or null when the question is about her, about the person, or about what is current.
+function factAsk(t) {
+  const m = String(t).match(/^(?:who|when|where) (?:was|is|were|are|did|does|do) (.+?)\??$/i) || String(t).match(/^tell me about (.+?)[.?!]?$/i);
+  if (!m) return null;
+  const s = m[1].trim();
+  if (s.length < 3 || s.split(/\s+/).length > 8) return null;
+  if (/\b(?:my|me|i|i'm|you|your|we|our|us|it|this|that|he|she|they|astra|current|currently|latest|now|today|present|recent|recently|newest)\b/i.test(s)) return null;
+  return s;
+}
+
+/* ------------------------------------------------------------------
+   Recall: finds the saved memories, notes and pages that fit a question.
+   Plain word matching (BM25), so it needs no extra model and no battery.
+------------------------------------------------------------------- */
+const STOP = new Set('a about all also am an and any are as at be been but by can could did do does for from get give go had has have he her hers hey him his how i if in into is it its just know let like me mine my of on or our please say she so some tell than that the their them then there these they this to too up us was we were what when where which who why will with would yes you your astra remember called name'.split(' '));
+const stem = w => {
+  if (w.length < 4 || /\d/.test(w)) return w;
+  w = w.replace(/([^s])s$/, '$1'); if (w.length > 5) w = w.replace(/(?:ing|ed)$/, '');
+  return w.replace(/e$/, '').replace(/y$/, 'i');
+};
+const terms = t => (t.toLowerCase().match(/[a-z0-9]+(?:[.'-][a-z0-9]+)*/g) || []).filter(w => !STOP.has(w)).map(stem).filter(Boolean);
+
+function rank(query, items, limit, floor = 0) {
+  const q = [...new Set(terms(query))]; if (!q.length || !items.length) return [];
+  const docs = items.map(it => it._t || (it._t = terms(it.text)));
+  const avg = docs.reduce((n, d) => n + d.length, 0) / docs.length || 1, df = {};
+  for (const d of docs) for (const w of new Set(d)) if (q.includes(w)) df[w] = (df[w] || 0) + 1;
+  return items.map((it, i) => {
+    let score = 0, hits = 0;
+    for (const w of q) {
+      const f = docs[i].filter(x => x === w).length; if (!f) continue;
+      hits++; score += Math.log(1 + (docs.length - df[w] + .5) / (df[w] + .5)) * f * 2.2 / (f + 1.2 * (.25 + .75 * docs[i].length / avg));
+    }
+    return { it, score, hits, cover: hits / q.length };
+  }).filter(r => r.hits && r.score > floor).sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+// Splits a reference file into passages that keep their paragraphs together.
+function passages(text, size = 650) {
+  const out = []; let buf = '';
+  for (let p of text.replace(/\r/g, '').split(/\n\s*\n+/)) {
+    p = p.replace(/\s+/g, ' ').trim(); if (!p) continue;
+    while (p.length > size) {
+      let cut = p.lastIndexOf('. ', size); if (cut < size * .4) cut = p.lastIndexOf(' ', size); if (cut < 1) cut = size;
+      if (buf) { out.push(buf); buf = ''; }
+      out.push(p.slice(0, cut + 1).trim()); p = p.slice(cut + 1).trim();
+    }
+    if (buf.length + p.length > size) { out.push(buf); buf = p; } else buf = buf ? buf + '\n' + p : p;
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+/* ------------------------------------------------------------------
+   Hearing helpers: knowing when someone starts and stops talking.
+------------------------------------------------------------------- */
+class Listener {
+  constructor(rate, { hang = 750, longest = 18000 } = {}) {
+    this.ms = 30; this.size = Math.round(rate * this.ms / 1000); this.hang = hang; this.longest = longest; this.reset();
+  }
+  reset() { this.floor = []; this.soft = null; this.talking = false; this.run = 0; this.quiet = 0; this.time = 0; }
+  // Feed one 30 ms frame. Returns 'start', 'end' or null. this.level is 0..1 for the animation.
+  push(frame) {
+    let e = 0; for (let i = 0; i < frame.length; i++) e += frame[i] * frame[i];
+    const db = 10 * Math.log10(e / frame.length + 1e-9);
+    this.soft = this.soft === null ? db : this.soft * .6 + db * .4;
+    this.floor.push(this.soft); if (this.floor.length > 90) this.floor.shift();
+    const noise = Math.min(...this.floor), gate = Math.max(noise + 10, -52);
+    this.level = Math.max(0, Math.min(1, (db - gate + 4) / 34));
+    if (!this.talking) {
+      this.run = db > gate ? this.run + 1 : Math.max(0, this.run - 1);
+      if (this.run >= 4) { this.talking = true; this.quiet = 0; this.time = 0; return 'start'; }
+    } else {
+      this.time += this.ms;
+      this.quiet = db > Math.max(noise + 7, -54) ? 0 : this.quiet + this.ms;
+      if (this.quiet >= this.hang || this.time >= this.longest) { this.talking = false; this.run = 0; return 'end'; }
+    }
+    return null;
+  }
+}
+
+// The speech model expects 16,000 samples a second; phones record at 44,100 or 48,000.
+function to16k(x, rate) {
+  if (rate === 16000) return x;
+  const r = rate / 16000, n = Math.floor(x.length / r), y = new Float32Array(n), half = Math.ceil(r * 8), fc = Math.min(1, 1 / r) * .92;
+  for (let i = 0; i < n; i++) {
+    const c = i * r, a = Math.max(0, Math.ceil(c - half)), b = Math.min(x.length - 1, Math.floor(c + half)); let s = 0, w = 0;
+    for (let j = a; j <= b; j++) { const t = j - c, p = Math.PI * t * fc, h = (Math.abs(p) < 1e-9 ? 1 : Math.sin(p) / p) * (.5 + .5 * Math.cos(Math.PI * t / (half + 1))); s += x[j] * h; w += h; }
+    y[i] = w ? s / w : 0;
+  }
+  return y;
+}
+
+// Did they say her name? Returns what came after it, or null.
+// Speech recognition often mishears a short name, so close sounds count, more loosely after "hey".
+const NAMED = 'astra|astro|astral|aster|asta|astor|estra|ostra|azra|astrid|as tra|as true|ash ?tra';
+const NAMED_LOOSELY = NAMED + '|extra|as to|asked her|ashtolo|a star|a straw|esther|asher|all star|hasta';
+const NAME_FIRST = new RegExp(`^\\W*(?:(?:hey|hay|he|hi|hello|ok|okay|yo)\\W+(?:${NAMED_LOOSELY})|(?:${NAMED}))\\b(?:'s)?[\\s,.!?-]*(.*)$`, 'is');
+function calledAstra(text) {
+  const m = text.trim().match(NAME_FIRST);
+  return m ? m[1].trim() : null;
+}
+
+/* ------------------------------------------------------------------
+   Speaking helpers
+------------------------------------------------------------------- */
+const forSpeech = t => t.replace(/```[\s\S]*?```/g, ' ').replace(/[*_#`>|~]+/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, 'a link').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim();
+
+// Takes finished sentences off the front of a growing reply so speech can start early.
+function takeSentences(t, done) {
+  const out = []; let rest = t, m;
+  while ((m = rest.match(/^([\s\S]{12,}?[.!?\u2026]["')\u201d\u2019]?)(\s+)(?=\S)/)) || (m = rest.match(/^([\s\S]+?)(\n+)(?=\S)/))) {
+    if (/\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|e\.g|i\.e)\.$/.test(m[1])) { const more = rest.slice(m[0].length).match(/^[\s\S]*?[.!?\u2026]["')\u201d\u2019]?(?:\s+|$)/); if (!more || (!done && more[0].length === rest.length - m[0].length)) break; m = [m[0] + more[0], m[0] + more[0]]; }
+    out.push(m[1].trim()); rest = rest.slice(m[0].length);
+  }
+  if (done && rest.trim()) { out.push(rest.trim()); rest = ''; }
+  return [out, rest];
+}
+
+/* ------------------------------------------------------------------
+   What Astra is made of. Everything here is downloaded once, then kept
+   on the phone. Change a version or a model here and nowhere else.
+------------------------------------------------------------------- */
+const CDN = 'https://cdn.jsdelivr.net/npm/', HF = 'https://huggingface.co/';
+const ORT = CDN + 'onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded';
+const PARTS = {
+  engine: [CDN + '@wllama/wllama@4.1.0/esm/index.min.js', 'text/javascript'],
+  engineFast: [CDN + '@wllama/wllama@4.1.0/esm/wasm/wllama.wasm', 'application/wasm'],
+  engineSafe: [CDN + '@wllama/wllama-compat@4.1.0/wasm/wllama.wasm', 'application/wasm'],
+  hearing: [CDN + '@huggingface/transformers@4.3.2/dist/transformers.min.js', 'text/javascript'],
+  hearingGlue: [ORT + '.mjs', 'text/javascript'],
+  hearingCore: [ORT + '.wasm', 'application/wasm'],
+  pdf: [CDN + 'pdfjs-dist@6.2.108/legacy/build/pdf.min.mjs', 'text/javascript'],
+  pdfWorker: [CDN + 'pdfjs-dist@6.2.108/legacy/build/pdf.worker.min.mjs', 'text/javascript']
+};
+const EARS = 'onnx-community/moonshine-base-ONNX', EARS_MB = 67, PARTS_MB = 40;
+// The natural voice: Supertonic. It shares its engine with her hearing.
+const VERSION = 'December 23, version 4';
+const VOICE = 'onnx-community/Supertonic-TTS-ONNX', VOICE_MB = 263;
+const VOICES = ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5'];
+VOICES.forEach(v => { PARTS['voice' + v] = [HF + VOICE + '/resolve/main/voices/' + v + '.bin', 'application/octet-stream']; });
+const BRAINS = {
+  standard: { name: 'Standard', mb: 696, url: HF + 'LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main/LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf',
+    about: 'Good conversation. For an iPhone 15 Pro, any iPhone 16 or later, or an Android with 8 GB of memory.' },
+  light: { name: 'Light', mb: 219, url: HF + 'LiquidAI/LFM2.5-350M-GGUF/resolve/main/LFM2.5-350M-QAD-Q4_0.gguf',
+    about: 'For older phones. Quicker, but I will get more things wrong.' }
+};
+const OLD_PERSONALITY = 'You are warm, calm, curious and quietly witty. Talk the way a close friend speaks out loud: one to three short sentences, plain words, no lists, no markdown.';
+const PERSONALITY = 'You are warm, calm, curious and quietly witty, and you are a patient teacher. You know history, politics, global affairs, debate, robotics, PLCs and industrial automation, and you enjoy a good argument. Talk the way a close friend speaks out loud: plain words, no lists and no markdown. Usually answer in two or three short sentences. When someone asks you to teach, explain or debate, go up to about six short sentences and take it one step at a time. On politics, history and conflicts, be even-handed: describe each side in the terms its own supporters would use, separate agreed facts from disputed ones, and never give your own verdict on a contested question. When asked to debate, argue the side you are given as well as you can, then give the strongest reply from the other side. Only state dates, names and numbers you are sure of, and say so when you are not. Without a connection you cannot know the latest news, so for a current story offer to go through an article the person adds to your library. For robotics and PLCs, explain with concrete examples such as inputs, outputs, scan cycles, ladder rungs and timers, and always remind people to follow the machine safety rules and its lockout procedure. Never help anyone bypass a safety guard or interlock.';
+const CONTEXT = 4096; // how many word pieces she can hold in mind at once
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter(k => k !== null && k !== undefined && k !== false)); return n; };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const isPhoneApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isInstalled = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let toastTimer;
+function toast(text) { $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5200); }
+
+/* ------------------------------------------------------------------
+   Storage. Everything about you lives in this phone's own database.
+------------------------------------------------------------------- */
+const TABLES = ['facts', 'notes', 'reminders', 'messages', 'docs', 'passages'];
+let base;
+const openBase = () => new Promise((ok, no) => {
+  const r = indexedDB.open('astra', 1);
+  r.onupgradeneeded = () => { TABLES.forEach(t => r.result.createObjectStore(t, { keyPath: 'id' })); r.result.createObjectStore('kv'); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const tx = (t, mode, fn) => new Promise((ok, no) => {
+  const x = base.transaction(t, mode), r = fn(x.objectStore(t));
+  x.oncomplete = () => ok(r && r.result); x.onerror = x.onabort = () => no(x.error);
+});
+const clean = row => { const c = { ...row }; delete c._t; return c; };
+const save = (t, ...rows) => tx(t, 'readwrite', s => { let r; rows.forEach(row => { r = s.put(clean(row)); }); return r; });
+const mind = { facts: [], notes: [], reminders: [], messages: [], docs: [], passages: [] };
+const me = { name: '', brain: 'standard', personality: PERSONALITY, voice: '', rate: 1, aloud: true, gpu: false, byName: true, awake: false, hears: false, gentle: false };
+// Anyone who saved the first personality gets the new one; a personality they typed themselves is kept.
+const fixPersonality = () => { if (!me.personality || me.personality === OLD_PERSONALITY) me.personality = PERSONALITY; };
+
+async function add(t, row) { row = { id: newId(), created: Date.now(), ...row }; mind[t].push(row); await save(t, row); refresh(); return row; }
+async function drop(t, id) { mind[t] = mind[t].filter(r => r.id !== id); await tx(t, 'readwrite', s => s.delete(id)); refresh(); }
+const keepSettings = () => tx('kv', 'readwrite', s => s.put({ ...me }, 'me'));
+function refresh() {
+  const n = mind.facts.length;
+  $('memories').textContent = n ? `${n} ${n === 1 ? 'memory' : 'memories'}` : 'Memory';
+  drawSky();
+}
+
+/* ------------------------------------------------------------------
+   Downloads that stay on the phone
+------------------------------------------------------------------- */
+async function part(name) {
+  const [url] = PARTS[name], shelf = await caches.open('astra-parts');
+  for (let tries = 0; ; tries++) {
+    try {
+      const saved = await shelf.match(url);
+      if (saved) return await saved.blob();
+      const r = await fetch(url, { credentials: 'omit' });
+      if (!r.ok) throw Error(`The server answered ${r.status}`);
+      const bytes = await r.arrayBuffer();
+      await shelf.put(url, new Response(bytes));
+      return new Blob([bytes]);
+    } catch (e) { if (tries >= 3) throw e; await wait(700 * (tries + 1)); }
+  }
+}
+const partURL = async name => URL.createObjectURL(new Blob([await part(name)], { type: PARTS[name][1] }));
+const partSaved = async name => !!(await (await caches.open('astra-parts')).match(PARTS[name][0]));
+
+// Safari needs a second build of the engine; other browsers use the faster one.
+const relaxed = () => WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 15, 1, 13, 0, 65, 0, 253, 15, 65, 0, 253, 15, 253, 128, 2, 11]));
+const engineParts = () => { const fast = relaxed() && (/Firefox/.test(navigator.userAgent) || 'Suspending' in WebAssembly); return [fast ? 'engineFast' : 'engineSafe']; };
+
+function explain(e) {
+  const t = `${e && e.name} ${e && e.message || e}`;
+  if (/Quota|No space/i.test(t)) return 'There is not enough free space on this phone. Free some up, or choose the Light brain, then try again.';
+  if (/memory|allocation|OOM|RangeError/i.test(t)) return 'This phone ran out of memory for that brain. Choose the Light one and try again.';
+  if (/fetch|network|Load failed|download|server answered/i.test(t)) return 'The download stopped. Check your connection and try again. I will carry on from where it stopped.';
+  if (/too long/i.test(t)) return 'My brain is taking too long to start on this phone. Close other apps, or choose the Light brain, then try again.';
+  return 'Something went wrong: ' + (e && e.message || e);
+}
+
+// Set while her brain starts. If the phone kills the app for using too much memory, it is still there next time.
+let starting = '';
+function flag(id) { starting = id; try { id ? localStorage.setItem('astra-loading', id) : localStorage.removeItem('astra-loading'); } catch { /* private mode */ } }
+
+let awakeLock;
+async function stayAwake(on) {
+  try { if (on) awakeLock = await navigator.wakeLock.request('screen'); else { await awakeLock?.release(); awakeLock = null; } } catch { /* not supported, carry on */ }
+}
+
+/* ------------------------------------------------------------------
+   Brain: a language model running inside this page
+------------------------------------------------------------------- */
+const who = () => me.name || 'your person';
+const brain = {
+  w: null, id: null, thread: [], used: 0, unread: 0,
+
+  rules() {
+    const n = me.name;
+    return `You are Astra, ${n ? n + "'s" : 'a'} personal AI companion. ${n ? `The person talking to you is ${n}. ` : ''}Today is ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}. You run entirely on ${n ? n + "'s" : 'their'} phone with no internet, so everything stays private. ${me.personality.trim()} `
+      + `You cannot browse the internet yourself. The app looks up world events, weather and facts only when the phone is online, and gives you those results. Without them you do not know what is happening now, so say so and never make it up. Notes in (parentheses) are your own memory, not something ${n || 'they'} said just now; use them naturally and never mention them.`
+      + (this.caring() ? ` ${n || 'They'} said something that suggests they may be thinking about ending their life. Be gentle and brief, listen, never discuss methods, and keep encouraging them to call or text 988, or to reach someone close to them, now.` : '');
+  },
+  caring() { return Date.now() - (this.worried || 0) < 3 * 36e5; },
+
+  async load(id, onBytes = () => {}) {
+    if (this.w) { try { await this.w.exit(); } catch { /* already gone */ } this.w = null; }
+    flag(id);
+    const { Wllama, LoggerWithoutDebug } = await import(await partURL('engine'));
+    const need = engineParts(), make = async () => {
+      const w = new Wllama({ default: need.includes('engineFast') ? await partURL('engineFast') : PARTS.engineFast[0] }, { allowOffline: true, suppressNativeLog: true, logger: LoggerWithoutDebug });
+      if (need.includes('engineSafe')) w.setCompat({ wasm: await partURL('engineSafe') });
+      return w;
+    };
+    // If starting takes far too long after the download, give up and try the simple way.
+    let bell, giveUp = () => {};
+    const wind = () => { clearTimeout(bell); bell = setTimeout(() => giveUp(Error('Starting took too long')), 60000); };
+    const inTime = job => new Promise((ok, no) => { giveUp = no; wind(); job.then(ok, no).finally(() => clearTimeout(bell)); });
+    const opts = { n_ctx: CONTEXT, n_gpu_layers: me.gpu && !me.gentle ? 999 : 0, ...(me.gentle ? { n_threads: 1 } : {}), progressCallback: ({ loaded, total }) => { wind(); onBytes(loaded, total); } };
+    let w = await make();
+    try { await inTime(w.loadModelFromUrl(BRAINS[id].url, opts)); }
+    catch (e) {
+      if (/Quota|space|fetch|network|Load failed|download/i.test(`${e.name} ${e.message}`)) throw e;
+      console.warn('Starting again the simple way:', e.message);
+      try { await w.exit(); } catch { /* fine */ }
+      w = await make(); await inTime(w.loadModelFromUrl(BRAINS[id].url, { ...opts, n_threads: 1, n_gpu_layers: 0 }));
+    }
+    this.w = w; this.id = id; this.thread = []; this.used = 0;
+  },
+
+  // One turn. The engine only has to read what is new, so replies start quickly.
+  async say(turn, { onText = () => {}, signal, max = 240 } = {}) {
+    this.thread.push({ role: 'user', content: turn });
+    let out = '', t = null;
+    const ask = () => this.w.createChatCompletion({
+      messages: [{ role: 'system', content: this.rules() }, ...this.thread], stream: true, max_tokens: max,
+      temperature: .35, top_k: 50, min_p: .08, penalty_repeat: 1.05, cache_prompt: true, timings_per_token: true, abortSignal: signal
+    });
+    try {
+      for await (const c of await ask()) { const d = c.choices?.[0]?.delta?.content; if (c.timings) t = c.timings; if (d) { out += d; onText(out); } }
+    } catch (e) {
+      if (!/Abort/.test(e.name)) { this.thread.pop(); throw e; }
+    }
+    this.thread.push({ role: 'assistant', content: out || '...' }); this.unread = 0;
+    if (t) this.used = t.cache_n + t.prompt_n + t.predicted_n;
+    return out.trim();
+  },
+
+  // Something settled by a rule still becomes part of the conversation, so "isn't that a cute name?" makes sense later.
+  note(said, answered) {
+    if (this.unread >= 2) this.thread.splice(this.thread.length - this.unread * 2, 2); else this.unread++;
+    this.thread.push({ role: 'user', content: said }, { role: 'assistant', content: answered });
+  },
+
+  // The last few messages, as turns that start with you and end with her.
+  recent(count) {
+    const t = [];
+    for (const m of mind.messages.slice(-count)) {
+      const role = m.role === 'you' ? 'user' : 'assistant', last = t.at(-1);
+      if (last?.role === role) last.content += '\n' + m.text.slice(0, 300); else if (last || role === 'user') t.push({ role, content: m.text.slice(0, 300) });
+    }
+    if (t.at(-1)?.role === 'user') t.pop();
+    return t;
+  },
+
+  // Starts a fresh train of thought. Reading her own rules takes a few seconds, so it happens while she says hello.
+  async begin({ quietly = false, onText } = {}) {
+    this.used = 0; this.unread = 0; const h = new Date().getHours(), lastAt = mind.messages.at(-1)?.created || 0;
+    if (quietly) { this.thread = this.recent(6); await this.say('Okay, thank you.', { max: 24 }); return ''; }
+    this.thread = Date.now() - lastAt < 12 * 36e5 ? this.recent(4) : [];
+    return this.say(`Good ${h >= 4 && h < 12 ? 'morning' : h >= 12 && h < 17 ? 'afternoon' : 'evening'}!`, { onText, max: 48 });
+  }
+};
+
+// Small models sometimes greet you by her name instead of yours. This puts it right on screen and in her voice.
+const myself = t => t.replace(/^\s*((?:good (?:morning|afternoon|evening|night)|hello|hi|hey)(?: there)?),? Astra\b/i, (_, g) => g + (me.name ? ', ' + me.name : ''));
+
+// What she should have in mind for this question, and what to show underneath her answer.
+function recall(text) {
+  const lines = [], shown = [];
+  const quote = (t, n = 200) => `"${t.replace(/"/g, "'").replace(/\s+/g, ' ').slice(0, n)}"`;
+  const facts = rank(text, mind.facts, 3).map(r => r.it);
+  if (facts.length) lines.push(facts.map(f => `${me.name || 'They'} once told you: ${quote(f.text)}`).join(' '));
+  const notes = rank(text, mind.notes, 2).filter(r => r.hits > 1 || r.cover >= .5).map(r => r.it);
+  if (notes.length) lines.push(notes.map(f => `${me.name || 'They'} asked you to note: ${quote(f.text)}`).join(' '));
+  const page = rank(text, mind.passages, 1).filter(r => r.hits > 1 || r.cover >= .5)[0];
+  if (page) {
+    const doc = mind.docs.find(d => d.id === page.it.doc), bit = focus(page.it.text, text, 300);
+    lines.push(`From the file ${doc ? doc.title : 'library'}: ${quote(bit, 320)}`);
+    shown.push({ title: doc ? doc.title : 'your library', text: bit });
+  }
+  if (!facts.length && !page) {
+    const old = mind.messages.slice(0, -8).filter(m => m.role === 'you');
+    const said = rank(text, old, 1).filter(r => r.hits > 1)[0];
+    if (said) lines.push(`Another day ${me.name || 'they'} said: ${quote(said.it.text)}`);
+  }
+  return { turn: lines.length ? `(${lines.join(' ')})\n${text}` : text, shown };
+}
+// The few sentences of a passage that match best, to keep reading time short.
+function focus(passage, query, size) {
+  if (passage.length <= size) return passage;
+  const q = new Set(terms(query)), s = passage.match(/[^\n]+?(?:[.!?]+(?=\s|$)|\n|$)\s*/g) || [passage];
+  const hit = s.map(x => terms(x).filter(w => q.has(w)).length); let best = 0, top = -1;
+  for (let i = 0; i < s.length; i++) { let len = 0, sum = 0; for (let j = i; j < s.length && len + s[j].length <= size; j++) { len += s[j].length; sum += hit[j]; } if (sum > top) { top = sum; best = i; } }
+  let out = ''; for (let j = best; j < s.length && (out + s[j]).length <= size; j++) out += s[j];
+  return (out || passage.slice(0, size)).trim();
+}
+
+/* ------------------------------------------------------------------
+   Rules that answer instantly: memory, notes, reminders, clock, sums
+------------------------------------------------------------------- */
+const flip = t => t.replace(/\b(I am|I'm|I was|I|my|mine|me|myself|am|you are|you're|your|you)\b/gi, w => ({
+  "i am": 'you are', "i'm": "you're", 'i was': 'you were', i: 'you', my: 'your', mine: 'yours', me: 'you', myself: 'yourself', am: 'are', 'you are': 'I am', "you're": "I'm", your: 'my', you: 'me'
+}[w.toLowerCase()] || w));
+const lower = t => /^(?:I\b|I'|[A-Z]{2})/.test(t) ? t : t[0].toLowerCase() + t.slice(1);
+const upper = t => t ? t[0].toUpperCase() + t.slice(1) : t;
+const pick = (...a) => a[Math.floor(Math.random() * a.length)];
+const listOut = (a, n = 5) => a.slice(0, n).join('; ') + (a.length > n ? `; and ${a.length - n} more` : '');
+
+const CARE = [
+  "I hear you, and I'm sorry it hurts this much. I can't help with this the way a person can. Please call or text 988 now, or ring someone you trust and just say: I'm not okay, can you stay with me?",
+  "Thank you for still talking to me. Could you put some distance between you and anything you might use to hurt yourself, and then call? You don't have to explain it well. \"I need help\" is enough.",
+  "I'm still here. The most useful thing I can do is keep asking you to reach a person tonight. That's 988 by call or text in the US, or your local emergency number anywhere else. Will you do that with me now?"
+];
+/* ------------------------------------------------------------------
+   Online: with a connection she can look up world events, the weather
+   and facts. Only the words she looks up go out, never your memories,
+   notes or chats. Without a connection she works as before.
+------------------------------------------------------------------- */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const pending = { weather: 0 }; // when she has asked where you are (a time), 0 when she has not
+const web = {
+  online: () => navigator.onLine !== false,
+  async json(url, ms = 9000) {
+    const c = new AbortController(), timer = setTimeout(() => c.abort(), ms);
+    try { const r = await fetch(url, { signal: c.signal }); if (!r.ok) throw Error('HTTP ' + r.status); return await r.json(); }
+    finally { clearTimeout(timer); }
+  },
+  // Wikipedia's daily list of world events. Each item links to the news reports behind it.
+  async news() {
+    for (const back of [0, 1]) {
+      const t = new Date(Date.now() - back * 864e5), y = t.getUTCFullYear(), m = MONTHS[t.getUTCMonth()], d = t.getUTCDate();
+      const j = await this.json(`https://en.wikipedia.org/w/api.php?action=parse&prop=text&format=json&origin=*&page=${encodeURIComponent(`Portal:Current_events/${y}_${m}_${d}`)}`);
+      const doc = new DOMParser().parseFromString(j.parse?.text?.['*'] || '', 'text/html');
+      const items = [...doc.querySelectorAll('li')].filter(li => !li.querySelector('li')).map(li => li.textContent.replace(/\s+/g, ' ').trim()).filter(s => s.length > 60);
+      if (items.length >= 3) return { items, when: `${m} ${d}, ${y}` };
+    }
+    return null;
+  },
+  async place(name) {
+    const j = await this.json(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&format=json`);
+    const p = j.results?.[0];
+    return p ? { lat: p.latitude, lon: p.longitude, name: [p.name, p.admin1 || p.country].filter(Boolean).join(', ') } : null;
+  }
+};
+const unavailable = "I can't reach that service just now. Try again when the connection is better.";
+const askAgain = () => { pending.weather = Date.now() + 180000; };
+
+async function weatherSay(p) {
+  const F = /-US$/i.test(navigator.language || ''), unit = F ? 'Fahrenheit' : 'Celsius';
+  const f = await web.json(`https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1&temperature_unit=${F ? 'fahrenheit' : 'celsius'}`);
+  const now = Math.round(f.current.temperature_2m), lo = Math.round(f.daily.temperature_2m_min[0]), hi = Math.round(f.daily.temperature_2m_max[0]);
+  return { say: `${p.name ? 'In ' + p.name : 'Where you are'}, it's ${now} degrees ${unit} and ${skyWords(f.current.weather_code)} right now. Today runs from a low of ${lo} to a high of ${hi}.` };
+}
+async function weatherIn(city) {
+  let p;
+  try { p = await web.place(city); } catch { return { say: unavailable }; }
+  if (!p) { askAgain(); return { say: `I couldn't find a place called ${city}. Tell me another city, or say yes to use your location.` }; }
+  try { return await weatherSay(p); } catch { return { say: unavailable }; }
+}
+async function weatherHere() {
+  let p;
+  try {
+    p = await new Promise((ok, no) => navigator.geolocation
+      ? navigator.geolocation.getCurrentPosition(q => ok({ lat: q.coords.latitude, lon: q.coords.longitude, name: '' }), () => no(Error('location')), { timeout: 15000, maximumAge: 600000 })
+      : no(Error('location')));
+  } catch { askAgain(); return { say: "I couldn't get your location. Tell me a city instead, for example Paris." }; }
+  try { return await weatherSay(p); } catch { return { say: unavailable }; }
+}
+async function newsAnswer() {
+  try {
+    const n = await web.news();
+    return { say: n ? newsBrief(n.items, n.when) : "I couldn't find the list of world events for today. Try again a little later." };
+  } catch { return { say: "I can't reach the list of world events just now. Try again when the connection is better." }; }
+}
+async function webFact(subject) {
+  try {
+    const s = await web.json(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(subject)}&limit=1&namespace=0&format=json&origin=*`);
+    const title = s?.[1]?.[0];
+    if (!title) return null;
+    const sum = await web.json(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`);
+    return sum.extract ? `${firstSentences(sum.extract, 2)} From Wikipedia's article on ${title}.` : null;
+  } catch { return null; }
+}
+async function liveAnswer(live, t) {
+  if (!web.online()) {
+    if (live === 'the news') return { say: pick(`I'm offline, so I can't check the news. Add the article to my library as a PDF or text file and I'll explain it, even-handedly.`, `I can't see today's news from in here. Put the article in my library and I'll go through it with you, fairly.`) };
+    return { say: pick(`I'm offline, so I can't check ${live}. I'd rather tell you that than guess.`, `I can't see ${live} from in here. No internet, no peeking.`) };
+  }
+  if (live === 'the news') return newsAnswer();
+  if (live === 'the weather') {
+    const where = t.match(/\b(?:weather|forecast) (?:in|for|at) ([\p{L} ,.'-]+?)(?: today| tonight| tomorrow| right now| now| this week)?\??$/iu);
+    if (where) return weatherIn(where[1].trim());
+    askAgain();
+    return { say: 'Shall I check the weather where you are? Say yes to use your location, or tell me a city.' };
+  }
+  return { say: `I can't check ${live} yet. I can look up world events, the weather and facts when I'm online.` };
+}
+
+async function byRule(raw) {
+  const t = tidy(calledAstra(raw) || raw).replace(/^(?:please|can you|could you|would you|will you)\s+(?:please\s+)?/i, ''), l = t.toLowerCase();
+  let m;
+
+  if (/^(?:stop|be quiet|quiet|shush|hush|never ?mind|cancel|that's all|thats all|that is all)$/.test(l)) return { say: '', stop: true };
+  // She asked where you are last time: a yes uses your location, and a place name is looked up.
+  if (pending.weather && Date.now() < pending.weather) {
+    pending.weather = 0;
+    const city = t.replace(/[?!.]+$/, '').trim();
+    if (/^(?:yes|yeah|yep|sure|ok|okay|my location|here|where i am|use my location|current location|that's me|thats me)\b/.test(l)) return await weatherHere();
+    if (/^(?:no|nope)\b/.test(l)) { askAgain(); return { say: 'Which city?' }; }
+    if (/^[\p{L} ,.'-]{2,40}$/u.test(city) && city.split(/\s+/).length <= 4 && !/\b(?:my|me|i|you|your|what|who|how|when|where|why|is|are|the|a|tell)\b/i.test(city)) return await weatherIn(city);
+  }
+  if (/^(?:what can you do|help|what do you do|how do (?:you|i) use (?:you|this))/.test(l)) return { say: 'I can talk things over with you, remember what you tell me, take notes, set reminders and timers, do sums and conversions, and search files you put in my library. All of it works with no internet.' };
+
+  // Some things matter too much to leave to a small language model.
+  if (/\b(?:kill(?:ing)? myself|end(?:ing)? my (?:own )?life|suicid\w*|want to die|wanna die|hurt(?:ing)? myself|self[- ]?harm\w*|(?:don'?t|do not) want to (?:live|be alive|be here any ?more|wake up)|better off without me)\b/i.test(t)) return { say: "I'm really glad you told me. I'm a small program on your phone, and you deserve a real person for this, right now. In the US you can call or text 988 at any hour. Anywhere else, call your local emergency number or a crisis line. Is there someone near you that you could be with tonight? I'm here while you reach them.", worry: true, fresh: true };
+  if (brain.caring() && /\b(?:i'?m|i am|feeling|feel) (?:okay|ok|fine|safe|better|all right|alright)\b|\bi(?:'ve| have)? (?:called|texted|talked to|spoke (?:to|with))\b|\b(?:kidding|joking|a joke)\b/i.test(t) && !/\bnot (?:okay|ok|fine|safe|better|all right|alright)\b/i.test(t)) { brain.worried = 0; return { say: "I'm glad you told me. If it comes back, 988 is there at any hour, and so am I.", fresh: true }; }
+  if (/\b(?:i'?m|i am|i think|i have|i've|he'?s|he is|she'?s|she is|they'?re|someone|my \w+(?: is| has|'s)?)\b.{0,40}\b(?:heart attack|having a stroke|chest pains?|can'?t breathe|not breathing|overdos(?:ed|ing)|unconscious|bleeding (?:a lot|badly)|(?:swallowed|drank) (?:bleach|poison))\b/i.test(t)) return { say: "Call your local emergency number right now. That's 911 in the US, 112 across Europe and 999 in the UK. I can't call for you, and I'm not able to judge this safely. Go, I'll be here." };
+
+  // Name
+  if ((m = t.match(/^(?:my name is|my name's|call me|i am called|i'm called)\s+([\p{L}][\p{L}' -]{0,30})$/iu))) { me.name = m[1].split(' ').map(upper).join(' '); await keepSettings(); return { say: pick(`Lovely to meet you, ${me.name}.`, `${me.name}. I like it. I'll remember.`), fresh: true }; }
+
+  // Reminders and timers
+  if ((m = t.match(/^(?:set|start)(?: me)? (?:a |an |the )?(.*?)\s?(timer|alarm|reminder)\b(.*)$/i)) || (m = t.match(/^()(remind) me\b(.*)$/i)) || (m = t.match(/^()(wake) me(?: up)?\b(.*)$/i)) || (m = t.match(/^()(remember) (to .+)$/i))) {
+    const kind = m[2].toLowerCase(), found = parseWhen(`${m[1]} ${kind === 'timer' && !/\b(?:for|in)\b/.test(m[1] + m[3]) ? 'for ' + m[1] : ''} ${m[3]}`);
+    let what = tidy((found ? found.rest : `${m[1]} ${m[3]}`).replace(/^(?:me\s+)?(?:to|that|about|for|of)\s+/i, '').replace(/\s+(?:to|for|at|on|in)$/i, ''));
+    if (kind === 'timer') what = what ? upper(what) + ' timer' : 'Timer'; else if (kind === 'alarm' || kind === 'wake') what = what || 'Alarm';
+    if (!found) {
+      if (kind === 'remember' && what) { await add('notes', { text: upper(what) }); return { say: `I've written it down: ${what}. Give me a time if you want a reminder.` }; }
+      return { say: what ? `When should I remind you to ${lower(flip(what))}? Say it with a time, like "in 20 minutes" or "tomorrow at 9".` : 'What should I remind you about, and when?' };
+    }
+    await add('reminders', { text: upper(what || 'Reminder'), due: found.due.getTime(), done: false });
+    const soon = found.due - Date.now() < 36e5 && kind === 'timer';
+    return { say: soon ? `${what} set for ${clock(found.due)}.` : `Okay. I'll remind you ${when(found.due)}${what && !/^(?:alarm|reminder)$/i.test(what) ? `: ${lower(flip(what))}` : ''}.`, tip: 'I can only ring while I am open on the screen.' };
+  }
+  if (/^(?:what are|show|list|read|do i have any|any)(?: me)?(?: my| the)? (?:reminders|timers|alarms)\b/.test(l)) {
+    const r = mind.reminders.filter(x => !x.done).sort((a, b) => a.due - b.due);
+    return { say: r.length ? `You have ${r.length}: ${listOut(r.map(x => `${lower(x.text)}, ${when(new Date(x.due))}`))}.` : 'No reminders right now.' };
+  }
+
+  // Notes
+  if ((m = t.match(/^(?:take|make|add|write|save|jot down)(?: down)?(?: me)? (?:a |this |that |the )?(?:quick )?note(?: that| to self| saying| about)?[\s:,]+(.+)$/i)) || (m = t.match(/^(?:note(?: that| down| to self)?|write down|jot down)[\s:,]+(.+)$/i))) { await add('notes', { text: upper(m[1]) }); return { say: pick('Noted.', 'Got it, written down.', 'Saved to your notes.') }; }
+  if (/^(?:what are|what's in|read|show|list|open)(?: me)?(?: my| the)? notes\b/.test(l)) return { say: mind.notes.length ? `You have ${mind.notes.length} ${mind.notes.length === 1 ? 'note' : 'notes'}. ${listOut(mind.notes.slice().reverse().map(n => n.text))}.` : 'Your notebook is empty.' };
+
+  // Memory
+  if ((m = t.match(/^(?:do you )?remember (?:that |this[:,]? |the fact that )?(?!when\b|what\b|how\b|who\b|where\b|the time\b|me\b|us\b|our\b)(.+)$/i)) && !/\?$/.test(raw.trim()) && !/^do you/i.test(t)) {
+    const text = upper(m[1]); await add('facts', { text });
+    return { say: pick(`Got it. I'll remember that ${lower(flip(text))}.`, `I'll keep that in mind: ${lower(flip(text))}.`), fact: text };
+  }
+  if ((m = l.match(/^forget (?:about |that |what i said about )?(.+)$/))) {
+    if (/^(?:everything|it all|all of it)$/.test(m[1])) return { say: 'To clear everything I know, open Settings and choose Erase everything. I would rather you did that by hand.' };
+    const last = mind.facts.slice(-1)[0], hit = /^(?:it|that|this|last one)$/.test(m[1]) ? last : rank(m[1], mind.facts, 1)[0]?.it;
+    if (!hit) return { say: "I don't have anything like that in my memory." };
+    await drop('facts', hit.id); return { say: `Done. I've forgotten this: ${lower(flip(hit.text))}.`, fresh: true };
+  }
+  if (/^(?:what do you (?:know|remember)(?: about me)?|what have i told you|show (?:me )?(?:my |your )?memor(?:y|ies))\b/.test(l) && !/about (?!me\b)/.test(l)) return { say: mind.facts.length ? `Here's what I remember: ${listOut(mind.facts.slice().reverse().map(f => lower(flip(f.text))), 6)}.` : "Nothing yet. Tell me something with \"remember that\" and it's mine to keep." };
+
+  // Clock, sums, units
+  if (/^(?:what(?:'s| is)? the time|what time is it|time|got the time)(?: now| right now)?$/.test(l)) return { say: `It's ${clock(new Date())}.`, plain: true };
+  if ((m = l.match(/^(?:what(?:'s| is)?|which) (?:the |today'?s |tomorrow'?s )?(?:date|day)(?: is it| is)?(?: (today|tomorrow))?$/)) || (m = l.match(/^what (?:date|day) is(?: it)?(?: (today|tomorrow))?$/))) {
+    const d = new Date(), next = m[1] === 'tomorrow' || /tomorrow/.test(l); if (next) d.setDate(d.getDate() + 1);
+    return { say: `${next ? 'Tomorrow is' : "It's"} ${d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.`, plain: true };
+  }
+  const unit = convert(t); if (unit) return { say: unit, plain: true };
+  const n = calc(t); if (n !== null) return { say: `${neat(n)}.`, plain: true };
+
+  const live = liveTopic(t);
+  if (!live && brain.caring() && brain.cared < CARE.length) return { say: CARE[brain.cared++] };
+  if (live) return await liveAnswer(live, t);
+  const subject = factAsk(t);
+  if (subject && web.online()) { const f = await webFact(subject); if (f) return { say: f }; }
+  return null;
+}
+
+/* ------------------------------------------------------------------
+   Natural voice. It is made on this phone, on its own thread, so the
+   screen never freezes. Until it is ready the phone's voice speaks.
+------------------------------------------------------------------- */
+const VOICE_WORKER = `let tts;self.onmessage=async({data:d})=>{try{
+if(d.load){const t=await import(d.code);t.env.allowLocalModels=false;const b=t.env.backends.onnx.wasm;b.wasmPaths={mjs:d.glue,wasm:d.core};b.numThreads=1;
+const seen={};tts=await t.pipeline('text-to-speech',d.model,{device:'wasm',dtype:'fp32',progress_callback:p=>{if(p.file&&p.total){seen[p.file]=p.loaded||0;self.postMessage({bytes:Object.values(seen).reduce((a,x)=>a+x,0)})}}});self.postMessage({id:d.id,ok:true})}
+else{const r=await tts(d.text,{speaker_embeddings:d.style,num_inference_steps:5,speed:d.speed});const a=new Float32Array(r.audio);self.postMessage({id:d.id,audio:a,rate:r.sampling_rate},[a.buffer])}}catch(e){self.postMessage({id:d.id,error:String(e&&e.message||e)})}}`;
+const natural = {
+  ready: false, busy: null, error: '', ctx: null, gen: 0, n: 0, waiting: {}, styles: {}, making: Promise.resolve(), queue: Promise.resolve(), playing: new Set(),
+  wanted() { return /^natural:/.test(me.voice || ''); },
+  who() { const v = me.voice.slice(8); return VOICES.includes(v) ? v : 'F1'; },
+  warm() { if (!this.ctx || this.ctx.state === 'closed') this.ctx = new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume().catch(() => {}); },
+  send(msg) { return new Promise((ok, no) => { const id = ++this.n; this.waiting[id] = [ok, no]; this.worker.postMessage({ ...msg, id }); }); },
+  drop(why) { const all = Object.values(this.waiting); this.waiting = {}; this.worker?.terminate(); this.worker = null; this.ready = false; all.forEach(w => w[1](Error(why))); },
+  load(onBytes = () => {}) {
+    this.onBytes = onBytes;
+    if (this.ready) return Promise.resolve(true);
+    if (!this.busy) this.busy = (async () => {
+      try {
+        this.error = ''; localStorage.setItem('astra-voice-try', '1'); // still there next time means the phone ran out of memory
+        const [code, glue, core] = await Promise.all(['hearing', 'hearingGlue', 'hearingCore'].map(partURL));
+        this.worker = new Worker(URL.createObjectURL(new Blob([VOICE_WORKER], { type: 'text/javascript' })), { type: 'module' });
+        this.worker.onmessage = ({ data }) => { if (data.bytes) return this.onBytes(data.bytes); const w = this.waiting[data.id]; if (!w) return; delete this.waiting[data.id]; data.error ? w[1](Error(data.error)) : w[0](data); };
+        this.worker.onerror = e => this.drop(e.message || 'it stopped');
+        await this.send({ load: true, code, glue, core, model: VOICE });
+        await this.make('Hello.');
+        this.ready = true; return true;
+      } catch (e) {
+        console.error(e); this.drop('it stopped'); this.error = `My natural voice could not load (${e.message || e}). I am using the phone's voice.`; return false;
+      } finally { this.busy = null; localStorage.removeItem('astra-voice-try'); }
+    })();
+    return this.busy;
+  },
+  async make(text) {
+    const who = this.who(), style = this.styles[who] = this.styles[who] || new Float32Array(await (await part('voice' + who)).arrayBuffer());
+    return this.send({ text, style, speed: 1.05 * me.rate });
+  },
+  // The next sentence is made while this one plays, which keeps the gaps short.
+  say(text) {
+    const gen = this.gen, token = {}; mouth.live.add(token);
+    const clip = this.making = this.making.catch(() => {}).then(() => gen === this.gen ? this.make(text) : null);
+    clip.catch(() => {});
+    this.queue = this.queue.then(async () => {
+      try { const c = await clip; if (c && gen === this.gen) await this.play(c); }
+      catch (e) { console.error(e); if (gen === this.gen) mouth.phone(text); }
+      if (mouth.live.delete(token) && !mouth.live.size) mouth.settle();
+    });
+  },
+  async play({ audio, rate }) {
+    const gen = this.gen; this.warm(); await Promise.race([this.ctx.resume(), wait(1000)]);
+    if (gen !== this.gen) return;
+    if (this.ctx.state !== 'running') throw Error('sound is blocked until you tap the screen');
+    // Without this, an iPhone with its silent switch on plays nothing.
+    try { if (navigator.audioSession && !ears.mic) navigator.audioSession.type = 'playback'; } catch { /* older phones */ }
+    const buffer = this.ctx.createBuffer(1, audio.length, rate); buffer.copyToChannel(audio, 0);
+    await new Promise(done => {
+      const src = this.ctx.createBufferSource(); src.buffer = buffer; src.connect(this.ctx.destination); this.playing.add(src);
+      const end = () => { clearTimeout(late); this.playing.delete(src); done(); }, late = setTimeout(end, buffer.duration * 1000 + 3000);
+      src.onended = end; src.start();
+    });
+  },
+  halt() { this.gen++; this.playing.forEach(s => { try { s.stop(); } catch { /* not started */ } }); }
+};
+
+const NATURAL_NOTE = `The natural voices sound like a person. They need one ${VOICE_MB} MB download, then they work offline.`;
+const naturalNote = () => !natural.wanted() ? NATURAL_NOTE : natural.ready ? 'My natural voice is ready.' : natural.error || 'My natural voice is not loaded yet.';
+const naturalOptions = () => [el('optgroup', { label: 'Natural' }, ...VOICES.map(v => el('option', { value: 'natural:' + v, textContent: (v[0] === 'F' ? 'Woman ' : 'Man ') + v[1], selected: natural.wanted() && natural.who() === v })))];
+
+async function pickVoice(value, note = $('naturalNote')) {
+  me.voice = value; keepSettings(); mouth.stop(); natural.warm();
+  if (natural.wanted() && !natural.ready) {
+    note.textContent = 'Getting my voice ready…';
+    await natural.load(b => { note.textContent = `Getting my voice: ${Math.min(VOICE_MB, Math.round(b / 1e6))} of ${VOICE_MB} MB. Keep me open.`; });
+  }
+  note.textContent = naturalNote();
+  mouth.say(`Hi${me.name ? ' ' + me.name : ''}. This is how I sound.`);
+}
+
+// Offered once in the chat, so nobody has to find it in Settings.
+function offerVoice() {
+  const b = bubble('her'); b.set('I have a new voice that sounds much more like a person.');
+  const note = el('p', { className: 'note', textContent: `It is one ${VOICE_MB} MB download, so use Wi-Fi.` });
+  const go = el('button', { type: 'button', id: 'getVoice', className: "chip", textContent: 'Get my new voice', onclick: async () => { go.disabled = true; await pickVoice('natural:F1', note); if (natural.ready) go.remove(); else go.disabled = false; } });
+  b.a.append(note, go); toEnd();
+}
+
+// The saved copy opens first. When a newer one has arrived behind it, say so.
+async function lookForUpdate() {
+  for (const k of await caches.keys()) if (k.startsWith('astra-shell')) {
+    const r = await (await caches.open(k)).match('./'), text = r ? await r.text() : '';
+    if (text && !text.includes(VERSION) && !$('update')) {
+      $('app').prepend(el('button', { type: 'button', id: 'update', className: 'chip', style: 'margin:10px auto', textContent: 'A new version of me is ready. Tap to switch.', onclick: () => location.reload() }));
+    }
+  }
+}
+
+/* ------------------------------------------------------------------
+   Voice: the phone's own speech, which works offline
+------------------------------------------------------------------- */
+const mouth = {
+  live: new Set(), rest: '', listeners: [],
+  voices() { return (window.speechSynthesis?.getVoices() || []).filter(v => /^en/i.test(v.lang)); },
+  choose() {
+    const v = this.voices(); if (!v.length) return null;
+    const mine = v.find(x => x.voiceURI === me.voice || x.name === me.voice); if (mine) return mine;
+    const good = /ava|zoe|allison|samantha|susan|joelle|noelle|nicky|serena|kate|martha|stephanie|karen|catherine|matilda|moira|tessa|aria|jenny|emma|michelle|female|google us english|sfg|tpc/i;
+    const score = x => (good.test(x.name) ? 4 : 0) + (/premium/i.test(x.name + x.voiceURI) ? 3 : /enhanced|natural/i.test(x.name + x.voiceURI) ? 2 : 0) + (x.lang.replace('_', '-') === navigator.language ? 1.5 : /US/.test(x.lang) ? 1 : 0) + (x.localService ? 1 : 0);
+    return v.slice().sort((a, b) => score(b) - score(a))[0];
+  },
+  unlock() { natural.warm(); if (this.open || !window.speechSynthesis) return; this.open = true; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); },
+  say(text) {
+    text = forSpeech(text); if (!text || !me.aloud) return;
+    if (natural.wanted() && natural.ready) natural.say(text); else this.phone(text);
+  },
+  phone(text) {
+    if (!window.speechSynthesis) return;
+    const u = new SpeechSynthesisUtterance(text), v = this.choose(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+    u.rate = me.rate; this.live.add(u);
+    const end = () => { clearTimeout(u.t); if (this.live.delete(u) && !this.live.size) this.settle(); };
+    u.onend = u.onerror = end; u.t = setTimeout(end, 6000 + text.length * 130); // some phones forget to say when they finish
+    speechSynthesis.speak(u);
+  },
+  // Speaks each sentence as soon as it is written.
+  follow(full, done) {
+    const fresh = full.slice(this.taken || 0), [ready, rest] = takeSentences(fresh, done);
+    if (ready.length) { ready.forEach(s => this.say(s)); this.taken = full.length - rest.length; }
+    if (done) this.taken = 0;
+  },
+  stop() { this.taken = 0; this.live.forEach(u => clearTimeout(u.t)); this.live.clear(); window.speechSynthesis?.cancel(); natural.halt(); this.settle(); },
+  settle() { this.listeners.splice(0).forEach(f => f()); },
+  quiet() { return this.live.size ? new Promise(r => this.listeners.push(r)) : Promise.resolve(); }
+};
+
+/* ------------------------------------------------------------------
+   Hearing: turns your voice into words inside this page. Nothing you
+   say is recorded or sent; each clip is thrown away once it is read.
+------------------------------------------------------------------- */
+const EAR_WORKER = `let asr;self.onmessage=async({data:d})=>{try{
+if(d.load){const t=await import(d.code);t.env.allowLocalModels=false;const b=t.env.backends.onnx.wasm;b.wasmPaths={mjs:d.glue,wasm:d.core};b.numThreads=d.threads;
+const seen={};asr=await t.pipeline('automatic-speech-recognition',d.model,{device:'wasm',dtype:'q8',progress_callback:p=>{if(p.file&&p.total){seen[p.file]=p.loaded||0;self.postMessage({bytes:Object.values(seen).reduce((a,x)=>a+x,0)})}}});self.postMessage({id:d.id,ok:true})}
+else{const r=await asr(d.audio);self.postMessage({id:d.id,text:r.text})}}catch(e){self.postMessage({id:d.id,error:String(e&&e.message||e)})}}`;
+const ears = {
+  ready: false, waiting: {}, n: 0,
+  send(msg, move) { return new Promise((ok, no) => { const id = ++this.n; this.waiting[id] = [ok, no]; this.worker.postMessage({ ...msg, id }, move || []); }); },
+  async load(onBytes = () => {}) {
+    if (this.ready) return; if (this.loading) return this.loading;
+    return this.loading = (async () => {
+      const [code, glue, core] = await Promise.all(['hearing', 'hearingGlue', 'hearingCore'].map(partURL));
+      this.worker = new Worker(URL.createObjectURL(new Blob([EAR_WORKER], { type: 'text/javascript' })), { type: 'module' });
+      this.worker.onmessage = ({ data }) => { if (data.bytes) return onBytes(data.bytes); const w = this.waiting[data.id]; if (!w) return; delete this.waiting[data.id]; data.error ? w[1](Error(data.error)) : w[0](data); };
+      this.worker.onerror = e => { Object.values(this.waiting).forEach(w => w[1](Error(e.message || 'Hearing could not start'))); this.waiting = {}; };
+      await this.send({ load: true, code, glue, core, model: EARS, threads: 1 });
+      this.ready = true; if (!me.hears) { me.hears = true; keepSettings(); }
+    })().finally(() => { this.loading = null; });
+  },
+  rest() { this.worker?.terminate(); this.worker = null; this.ready = false; this.waiting = {}; }, // frees memory
+  warm() { if (!this.ctx || this.ctx.state === 'closed') this.ctx = new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume().catch(() => {}); return this.ctx; },
+  async read(clip) {
+    const padded = new Float32Array(Math.max(clip.length + 4800, 32000)); padded.set(clip);
+    const { text } = await this.send({ audio: padded }, [padded.buffer]);
+    return text.replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+  },
+
+  // Opens the microphone and hands over each thing said until close() is called.
+  async open(onClip, onLevel, onStart, again = false) {
+    this.close();
+    try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch { /* older phones */ }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const ctx = this.warm(); await Promise.race([ctx.resume(), wait(1200)]);
+    const l = new Listener(ctx.sampleRate); let before = [], clip = null, any = false;
+    const heard = f => {
+      any = true; const e = l.push(f); onLevel(l.level);
+      if (clip) clip.push(f); else { before.push(f); if (before.length > 12) before.shift(); }
+      if (e === 'start') { clip = before; before = []; onStart?.(); }
+      if (e === 'end' && clip) { const all = new Float32Array(clip.length * l.size); clip.forEach((c, i) => all.set(c, i * l.size)); clip = null; onClip(to16k(all, ctx.sampleRate)); }
+    };
+    const src = ctx.createMediaStreamSource(stream), mute = ctx.createGain(); mute.gain.value = 0; let node;
+    if (ctx.audioWorklet) {
+      if (!ctx.astra) { await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([`registerProcessor('astra-tap',class extends AudioWorkletProcessor{constructor(o){super();this.b=new Float32Array(o.processorOptions.size);this.n=0}process(i){const c=i[0]&&i[0][0];if(c)for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===this.b.length){this.port.postMessage(this.b.slice());this.n=0}}return true}})`], { type: 'text/javascript' }))); ctx.astra = true; }
+      node = new AudioWorkletNode(ctx, 'astra-tap', { processorOptions: { size: l.size } }); node.port.onmessage = ({ data }) => { if (this.mic) heard(data); };
+    } else {
+      node = ctx.createScriptProcessor(2048, 1, 1); let hold = [];
+      node.onaudioprocess = ev => { hold.push(...ev.inputBuffer.getChannelData(0)); while (this.mic && hold.length >= l.size) heard(Float32Array.from(hold.splice(0, l.size))); };
+    }
+    src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    const mic = this.mic = { stream, src, node, mute };
+    // Phones sometimes hand over a dead audio line after a call or a headset change. Start again once.
+    setTimeout(async () => {
+      if (any || this.mic !== mic) return; this.close(); try { await ctx.close(); } catch { /* already closed */ } this.ctx = null;
+      if (again) micTrouble(Error('The microphone is giving me silence. Close other apps that use it, then try again.')); else this.open(onClip, onLevel, onStart, true).catch(micTrouble);
+    }, 1800);
+  },
+  close() { const m = this.mic; if (!m) return; this.mic = null; m.src.disconnect(); m.node.disconnect(); m.mute.disconnect(); m.stream.getTracks().forEach(t => t.stop()); }
+};
+function route(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* older phones */ } }
+function chime(notes = [660, 880]) {
+  try {
+    const c = ears.warm();
+    notes.forEach((f, i) => { const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + i * .16; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.18, t + .02); g.gain.exponentialRampToValueAtTime(.001, t + .5); o.connect(g).connect(c.destination); o.start(t); o.stop(t + .55); });
+  } catch { /* silent */ }
+}
+
+/* ------------------------------------------------------------------
+   Stars. The button is her constellation; the sky holds one star for
+   every memory.
+------------------------------------------------------------------- */
+const A = [[.5, .19, 9], [.355, .555, 5], [.655, .52, 6], [.235, .8, 7], [.77, .79, 6.4]], LINKS = [[0, 1], [1, 3], [0, 2], [2, 4], [1, 2]];
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let mode = 'off', level = 0, smooth = 0, painting = false;
+function paintStar(ms = 0) {
+  const c = $('star'), g = c.getContext('2d'), s = c.width, t = calm.matches ? 0 : ms / 1000; g.clearRect(0, 0, s, s);
+  smooth += ((mode === 'hearing' ? level : mode === 'speaking' ? .35 + .3 * Math.sin(t * 7) * Math.sin(t * 2.3) : 0) - smooth) * .25;
+  const asleep = mode === 'off', spread = 1 + smooth * .16;
+  const p = A.map(([x, y, r], i) => [s * (.5 + (x - .5) * spread) + (asleep ? 0 : Math.sin(t * 1.3 + i * 2) * 1.6), s * (.5 + (y - .5) * spread) + (asleep ? 0 : Math.cos(t * 1.1 + i) * 1.6), r * (1 + smooth * .7)]);
+  g.lineCap = 'round'; g.lineWidth = 3.2;
+  LINKS.forEach(([a, b], i) => {
+    const on = mode === 'thinking' || mode === 'waking' ? (Math.sin(t * 4 - i * 1.25) + 1) / 2 : .6;
+    g.strokeStyle = `rgba(239,207,158,${asleep ? .25 : .12 + on * .6})`; g.beginPath(); g.moveTo(p[a][0], p[a][1]); g.lineTo(p[b][0], p[b][1]); g.stroke();
+  });
+  p.forEach(([x, y, r]) => { g.fillStyle = asleep ? 'rgba(239,207,158,.45)' : mode === 'hearing' ? '#ffc3ab' : '#f8e3bf'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); });
+}
+function loop(ms) { paintStar(ms); if (painting) requestAnimationFrame(loop); }
+function setMode(m, hint) {
+  mode = m; document.body.dataset.mode = m;
+  const busy = ['hearing', 'thinking', 'speaking', 'waking', 'reading'].includes(m) && !calm.matches;
+  if (busy && !painting) { painting = true; requestAnimationFrame(loop); } else if (!busy) { painting = false; paintStar(); }
+  $('hint').textContent = hint ?? { off: '', waking: 'Waking up', ready: hands.on ? (me.byName ? 'Say "Hey Astra", then what you want' : 'Just talk, I am listening') : 'Tap my stars and talk', hearing: 'Listening', reading: 'Working out what you said', thinking: 'Thinking', speaking: 'Tap to interrupt me' }[m];
+  $('talk').setAttribute('aria-label', m === 'hearing' ? 'Stop listening' : m === 'speaking' || m === 'thinking' ? 'Interrupt Astra' : 'Talk to Astra');
+}
+function drawSky() {
+  const c = $('sky'), d = Math.min(2, devicePixelRatio || 1), w = c.width = innerWidth * d, h = c.height = innerHeight * d, g = c.getContext('2d'); g.clearRect(0, 0, w, h);
+  for (let i = 1, n = 11; i < 34; i++) { n = (n * 16807) % 2147483647; const x = (n % 1009) / 1009, y = ((n >>> 7) % 997) / 997; g.fillStyle = 'rgba(173,200,202,.16)'; g.beginPath(); g.arc(x * w, y * h * .72, (.7 + (n % 5) / 8) * d, 0, 7); g.fill(); }
+  mind.facts.forEach(f => { // each star keeps its own place, taken from the memory's id
+    let n = 7; for (const ch of f.id) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+    const x = (n % 997) / 997, y = ((n >>> 9) % 991) / 991, r = (1.6 + ((n >>> 4) % 10) / 6) * d;
+    g.fillStyle = `rgba(239,207,158,${.4 + ((n >>> 3) % 7) / 24})`; g.beginPath(); g.arc(x * w, (.08 + y * .62) * h, r, 0, 7); g.fill();
+  });
+}
+
+/* ------------------------------------------------------------------
+   Conversation
+------------------------------------------------------------------- */
+const log = $('log');
+const nearEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+const toEnd = () => { log.scrollTop = log.scrollHeight; };
+function bubble(role, text = '') {
+  const p = el('p', { textContent: text }), a = role === 'you' ? el('div', { className: 'you', textContent: text }) : el('article', { className: 'her' }, p);
+  log.append(a); toEnd(); return { a, set(t) { const stay = nearEnd(); p.textContent = t; if (stay) toEnd(); } };
+}
+function sources(node, shown, tip) {
+  shown.forEach(s => node.append(el('div', { className: 'src' }, `From ${s.title}`, el('q', { textContent: s.text }))));
+  if (tip) node.append(el('div', { className: 'src', textContent: tip }));
+  toEnd();
+}
+function chips(list) { $('chips')?.remove(); if (!list.length) return; log.append(el('div', { id: 'chips' }, ...list.map(t => el('button', { type: 'button', textContent: t, onclick: () => { if (/…$/.test(t)) { $('q').value = t.replace(/…$/, ' '); $('q').focus(); } else submit(t); } })))); toEnd(); }
+const keep = async (role, text) => { const row = { id: newId(), created: Date.now(), role, text }; mind.messages.push(row); await save('messages', row); };
+
+let turn = null, line = Promise.resolve(); // the reply in progress, and the queue behind it
+function interrupt() { mouth.stop(); turn?.abort.abort(); }
+
+function submit(text) {
+  text = text.trim(); if (!text) return line;
+  mouth.unlock(); $('chips')?.remove(); bubble('you', text); interrupt();
+  return line = line.then(() => answer(text));
+}
+async function answer(text) {
+  await keep('you', text); if (brain.greeting) { setMode('thinking'); await brain.greeting; }
+  const abort = new AbortController(), mine = turn = { abort }; let open = null;
+  try {
+    const rule = await byRule(text);
+    if (rule) {
+      if (rule.stop) { setMode('ready'); return; }
+      const b = bubble('her', rule.say); if (rule.tip) sources(b.a, [], rule.tip);
+      await keep('her', rule.say); setMode('speaking'); mouth.say(rule.say);
+      if (brain.w && !rule.plain) brain.note(text.slice(0, 200), rule.say.slice(0, 200));
+      if (rule.worry) { brain.worried = Date.now(); brain.cared = 0; } if (rule.fresh) brain.stale = true;
+    } else if (!brain.w) {
+      bubble('her', "My brain isn't awake, so I can only do reminders, notes, memory and sums right now. You can wake it in Settings.");
+    } else {
+      setMode('thinking'); const b = open = bubble('her'); b.a.classList.add('wait');
+      const r = recall(text), out = await brain.say(r.turn, { signal: abort.signal, onText: full => { b.a.classList.remove('wait'); full = myself(full); b.set(full.trimStart()); if (me.aloud && !abort.signal.aborted) { if (mode === 'thinking') setMode('speaking'); mouth.follow(full, false); } } });
+      b.a.classList.remove('wait'); b.set(myself(out) || '…');
+      if (!abort.signal.aborted) { mouth.follow(myself(brain.thread.at(-1).content), true); sources(b.a, r.shown, brain.caring() ? 'If you are in danger, call or text 988 in the US, or your local emergency number.' : ''); }
+      if (out) await keep('her', myself(out));
+    }
+    await mouth.quiet();
+  } catch (e) {
+    console.error(e); if (open?.a.classList.contains('wait')) open.a.remove(); bubble('her', 'I lost my train of thought. Give me a second and try that again.'); brain.stale = true;
+    if (/memory|unreachable|RuntimeError|not yet called/i.test(`${e.name} ${e.message}`)) { try { await brain.load(me.brain); } catch (x) { toast(explain(x)); } flag(''); }
+  } finally {
+    if (turn === mine) turn = null; if (mode !== 'hearing' && mode !== 'reading') setMode(brain.w ? 'ready' : 'off');
+    tidyThoughts(); hands.resume();
+  }
+}
+// When a conversation gets long, or her rules changed, start a fresh thread between turns.
+async function tidyThoughts() {
+  if (turn || !brain.w || brain.greeting || !(brain.stale || brain.used > CONTEXT * .72)) return;
+  brain.stale = false; $('status').textContent = 'Gathering my thoughts';
+  brain.greeting = brain.begin({ quietly: true }).catch(console.error).finally(() => { brain.greeting = null; $('status').textContent = 'Ready'; });
+}
+
+/* ------------------------------------------------------------------
+   Talking to her: tap once, or go hands-free and use her name
+------------------------------------------------------------------- */
+async function micReady() {
+  if (!navigator.mediaDevices?.getUserMedia) throw Error('This browser gives me no microphone. You can still type, or use the microphone on your keyboard.');
+  if (!ears.ready) { setMode('waking', 'Opening my ears'); await ears.load(); }
+}
+function micTrouble(e) {
+  console.error(e); ears.close(); hands.set(false);
+  toast(/NotAllowed|Permission|denied/i.test(`${e.name} ${e.message}`) ? 'I need permission to use the microphone. Allow it in your phone settings, or type to me instead.' : /microphone/.test(e.message) ? e.message : `I couldn't listen. ${explain(e)}`);
+  setMode(brain.w ? 'ready' : 'off');
+}
+async function listenOnce() {
+  try {
+    interrupt(); await line; await micReady(); route('play-and-record');
+    let said = false; const giveUp = setTimeout(() => { if (!said && mode === 'hearing') { ears.close(); setMode('ready', "I didn't hear anything. Tap to try again."); } }, 8000);
+    await ears.open(async clip => { clearTimeout(giveUp); ears.close(); route('playback'); setMode('reading'); try { const t = await ears.read(clip); if (t.length > 1) await submit(calledAstra(t) || t); else setMode('ready', "I didn't catch that. Tap to try again."); } catch (e) { micTrouble(e); } }, v => { level = v; }, () => { said = true; });
+    setMode('hearing'); navigator.vibrate?.(15);
+  } catch (e) { micTrouble(e); }
+}
+const hands = {
+  on: false, until: 0,
+  set(v) { this.on = v; $('handsfree').setAttribute('aria-pressed', v); if (!v) ears.close(); stayAwake(v); },
+  async start() { try { interrupt(); await micReady(); this.set(true); await this.resume(); } catch (e) { micTrouble(e); } },
+  async resume() {
+    if (!this.on || turn || ears.mic || document.hidden) return;
+    route('play-and-record'); let busy = false;
+    try {
+      await ears.open(async clip => {
+        if (busy || turn) return; busy = true;
+        try {
+          setMode('reading', 'Was that for me?');
+          const t = await ears.read(clip), after = calledAstra(t), open = !me.byName || Date.now() < this.until;
+          if (after === null && !open) { setMode('ready', t.length > 1 ? `I heard "${t.slice(0, 48)}". Start with "Hey Astra".` : undefined); return; }
+          if (after === '') { this.until = Date.now() + 9000; chime([880]); setMode('ready', "I'm here. Go ahead."); return; }
+          const words = after ?? t; if (words.length < 2) { setMode('ready'); return; }
+          ears.close(); route('playback'); await submit(words); this.until = Date.now() + 8000;
+          if (this.on) setMode('ready', 'You can answer me without my name');
+        } catch (e) { micTrouble(e); } finally { busy = false; }
+      }, v => { level = v; });
+      if (mode !== 'hearing') setMode('ready');
+    } catch (e) { micTrouble(e); }
+  }
+};
+
+/* ------------------------------------------------------------------
+   Reminders
+------------------------------------------------------------------- */
+async function ring() {
+  for (const r of mind.reminders.filter(x => !x.done && x.due <= Date.now())) {
+    r.done = true; await save('reminders', r);
+    const late = Date.now() - r.due > 12e4, words = late ? `While I was closed: ${r.text} (${when(new Date(r.due))})` : r.text;
+    const card = el('div', { className: 'bell' }, el('b', { textContent: words }), el('button', { type: 'button', textContent: 'Done', onclick: () => card.remove() }));
+    log.append(card); toEnd(); chime(); navigator.vibrate?.([200, 100, 200]); if (!turn) mouth.say(late ? words : `Reminder. ${flip(r.text)}.`);
+  }
+}
+
+/* ------------------------------------------------------------------
+   Library: files she can search
+------------------------------------------------------------------- */
+async function readFile(file) {
+  if (!/\.pdf$/i.test(file.name)) return file.text();
+  const pdf = await import(await partURL('pdf')); pdf.GlobalWorkerOptions.workerSrc = await partURL('pdfWorker');
+  const doc = await pdf.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; const pages = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const { items } = await (await doc.getPage(i)).getTextContent(); let t = '';
+    for (const x of items) t += x.str + (x.hasEOL ? '\n' : '');
+    pages.push(t.replace(/-\n(?=[a-z])/g, '').replace(/\n(?=[^\n])/g, ' ')); if (i % 10 === 0) toast(`Reading page ${i} of ${doc.numPages}`);
+  }
+  await doc.destroy?.(); return pages.join('\n\n');
+}
+async function addFile(file) {
+  if (file.size > 60e6) throw Error('That file is over 60 MB. Try a smaller one.');
+  const text = await readFile(file), bits = passages(text);
+  if (!bits.length) throw Error(`I couldn't find any text in ${file.name}. Scanned pages are pictures, and I can't read those.`);
+  const doc = await add('docs', { title: file.name, size: text.length, count: bits.length }), rows = bits.map((t, i) => ({ id: `${doc.id}-${i}`, doc: doc.id, text: t }));
+  for (let i = 0; i < rows.length; i += 500) await save('passages', ...rows.slice(i, i + 500));
+  mind.passages.push(...rows); return doc;
+}
+async function dropFile(doc) {
+  const gone = mind.passages.filter(p => p.doc === doc.id); mind.passages = mind.passages.filter(p => p.doc !== doc.id);
+  await tx('passages', 'readwrite', s => { gone.forEach(p => s.delete(p.id)); }); await drop('docs', doc.id);
+}
+
+/* ------------------------------------------------------------------
+   Backup: one plain file you own. The wearable can start from it.
+------------------------------------------------------------------- */
+async function backup() {
+  const { name, personality, rate, voice } = me, data = { app: 'astra', version: 1, saved: new Date().toISOString(), me: { name, personality, rate, voice } };
+  TABLES.forEach(t => { data[t] = mind[t].map(clean); });
+  const d = new Date(), stamp = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  const file = new File([JSON.stringify(data, null, 1)], `astra-backup-${stamp}.json`, { type: 'application/json' });
+  if (isPhoneApple && navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = el('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove();
+}
+async function restore(file) {
+  const d = JSON.parse(await file.text()); if (d.app !== 'astra') throw Error("That isn't one of my backups.");
+  for (const t of TABLES) { const rows = (d[t] || []).filter(r => r && r.id); if (!rows.length) continue; const have = new Set(mind[t].map(r => r.id)); mind[t].push(...rows.filter(r => !have.has(r.id))); await save(t, ...rows); }
+  mind.messages.sort((a, b) => a.created - b.created); Object.assign(me, d.me || {}); fixPersonality(); await keepSettings(); refresh(); brain.stale = true;
+}
+
+async function readiness() {
+  const list = [], shell = await caches.match('./', { ignoreSearch: true }) || await caches.match(location.href.split(/[?#]/)[0]);
+  list.push(['The app', !!shell || location.protocol === 'file:']);
+  const engine = (await Promise.all(['engine', ...engineParts()].map(partSaved))).every(Boolean);
+  list.push([`My brain (${BRAINS[me.brain].name})`, engine && !!brain.w]);
+  const heard = (await Promise.all(['hearing', 'hearingGlue', 'hearingCore'].map(partSaved))).every(Boolean);
+  list.push(['My hearing', heard && me.hears]); const v = mouth.choose(); list.push(natural.wanted() ? ['My natural voice', natural.ready] : [v ? `My voice (${v.name})` : 'My voice', !!v && v.localService !== false]);
+  list.push(['PDF reading', await partSaved('pdf') && await partSaved('pdfWorker')]);
+  return list;
+}
+
+/* ------------------------------------------------------------------
+   The sheet: memory, notes, library, settings
+------------------------------------------------------------------- */
+const ago = ms => { const d = new Date(ms); return same(d, new Date()) ? 'Today' : d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }); };
+const rows = (list, text, small, onDrop, word) => el('ul', { className: 'items' }, ...list.map(r => el('li', {}, el('div', {}, text(r), el('small', { textContent: small(r) })), el('button', { type: 'button', textContent: word, onclick: async () => { await onDrop(r); show(tab); } }))));
+const adder = (label, place, onAdd) => { const i = el('input', { className: 'field', placeholder: place, ariaLabel: label }); return el('form', { className: 'add', onsubmit: async e => { e.preventDefault(); if (i.value.trim()) { await onAdd(i.value.trim()); show(tab); } } }, i, el('button', { className: 'main', textContent: 'Add' })); };
+let tab = 'memory';
+const PAGES = {
+  memory: () => [el('h2', { textContent: 'What I remember' }), el('p', { className: 'note', textContent: 'Each one is a star in my sky. Say "remember that…" while we talk, or add one here.' }),
+    adder('New memory', 'I take my coffee black', async t => { await add('facts', { text: upper(t) }); }),
+    rows(mind.facts.slice().reverse(), r => r.text, r => ago(r.created), async r => { await drop('facts', r.id); brain.stale = true; }, 'Forget')],
+  notes: () => {
+    const due = mind.reminders.filter(r => !r.done).sort((a, b) => a.due - b.due);
+    return [el('h2', { textContent: 'Reminders and notes' }), el('p', { className: 'note', textContent: 'I can only ring while I am open on the screen. For something you must not miss, set it in your phone\'s clock as well.' }),
+      due.length ? rows(due, r => r.text, r => upper(when(new Date(r.due))), r => drop('reminders', r.id), 'Cancel') : el('p', { style: 'margin-top:14px', textContent: 'No reminders waiting. Try "remind me in 20 minutes to check the oven".' }),
+      el('h3', { textContent: 'Notes' }), adder('New note', 'Buy M2 screws', async t => { await add('notes', { text: upper(t) }); }), rows(mind.notes.slice().reverse(), r => r.text, r => ago(r.created), r => drop('notes', r.id), 'Delete')];
+  },
+  library: () => {
+    const f = el('input', { type: 'file', multiple: true, accept: '.pdf,.txt,.md,.markdown,.csv,.json,.log,.html,.ino,.c,.h,.cpp,.py,.js,.yaml,.yml', hidden: true, onchange: async () => { for (const x of f.files) { toast(`Reading ${x.name}`); try { const d = await addFile(x); toast(`${d.title} is in my library.`); } catch (e) { toast(/fetch|network|Load failed/i.test(e.message) ? 'I need the internet once to learn to read PDFs.' : e.message); } } show(tab); } });
+    return [el('h2', { textContent: 'My library' }), el('p', { className: 'note', textContent: 'Give me manuals, datasheets or notes as PDF or text. When you ask about something in them, I show the passage I used.' }), el('div', { className: 'btns' }, el('button', { className: 'main', type: 'button', textContent: 'Add files', onclick: () => f.click() }), f),
+      rows(mind.docs.slice().reverse(), r => r.title, r => `${r.count} ${r.count === 1 ? 'passage' : 'passages'}, added ${ago(r.created).toLowerCase()}`, dropFile, 'Remove')];
+  },
+  settings: () => {
+    const voices = mouth.voices(), v = mouth.choose(), ready = el('ul', { id: 'ready', className: 'items' });
+    const load = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => { try { await restore(load.files[0]); toast('Welcome back. I remember everything in that file.'); show(tab); } catch (e) { toast(e.message); } } });
+    const swap = async id => { if (id === brain.id) return; me.brain = id; me.gentle = false; await keepSettings(); $('sheet').close(); await wakeUp(); };
+    let sure = false;
+    return [el('h2', { textContent: 'Settings' }), el('p', { className: 'note', textContent: 'Astra, ' + VERSION }),
+      el('label', { className: 'set' }, 'Your name', el('input', { className: 'field', value: me.name, maxLength: 40, onchange: e => { me.name = e.target.value.trim(); keepSettings(); brain.stale = true; } })),
+      el('p', { className: 'note', textContent: "Online, I look things up: world events from Wikipedia, the weather from Open-Meteo (your location only when you say yes), and facts from Wikipedia. Those sites see the words I look up and your phone's network address. Your memories, notes and chats never leave this phone." }),
+      el('label', { className: 'set' }, 'My personality', el('textarea', { className: 'field', rows: 6, value: me.personality, onchange: e => { me.personality = e.target.value.trim() || PERSONALITY; e.target.value = me.personality; keepSettings(); brain.stale = true; } }), el('span', { className: 'note', textContent: 'Plain sentences work best. Shorter means I wake faster.' })),
+      el('label', { className: 'set' }, 'My voice', el('select', { className: 'field', onchange: e => pickVoice(e.target.value) }, ...naturalOptions(), ...(voices.length ? [] : [el('option', { textContent: 'The phone\'s own voice' })]), ...voices.map(x => el('option', { value: x.voiceURI, textContent: `${x.name} (${x.lang})`, selected: v && x.voiceURI === v.voiceURI }))), el('span', { className: 'note', textContent: isPhoneApple ? 'For a more natural voice, open the iPhone Settings app, search for Voices, and download an Enhanced or Premium one. If it appears here, pick it.' : 'These are the voices installed on this device.' })),
+      el('p', { className: 'note', id: 'naturalNote', textContent: naturalNote() }),
+      el('label', { className: 'set' }, 'Speaking speed', el('input', { type: 'range', min: .7, max: 1.4, step: .05, value: me.rate, style: 'accent-color:var(--sand);height:44px', onchange: e => { me.rate = +e.target.value; keepSettings(); mouth.stop(); mouth.say('Is this better?'); } })),
+      el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: me.byName, onchange: e => { me.byName = e.target.checked; keepSettings(); } }), el('span', {}, 'Hands-free: wait for my name', el('span', { textContent: 'Turn this off and I answer everything I hear, no name needed.' }))),
+      el('h3', { textContent: 'My brain' }), ...brainCards(me.brain, id => swap(id)),
+      el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: me.gpu, onchange: async e => { me.gpu = e.target.checked; await keepSettings(); $('sheet').close(); await wakeUp(true); } }), el('span', {}, 'Use the graphics chip', el('span', { textContent: 'Can be faster. Turn it off if I crash or slow down.' }))),
+      el('h3', { textContent: 'Ready for airplane mode?' }), ready,
+      el('h3', { textContent: 'Backup' }), el('p', { className: 'note', textContent: 'One file with everything I know about you. Keep it safe: anyone who has it can read it. It is also how I will move to your wearable.' }),
+      el('div', { className: 'btns' }, el('button', { className: 'quiet', type: 'button', textContent: 'Save a backup', onclick: () => backup().catch(e => toast(e.message)) }), el('button', { className: 'quiet', type: 'button', textContent: 'Load a backup', onclick: () => load.click() }), load),
+      el('h3', { textContent: 'Start over' }), el('button', { className: 'quiet warn', type: 'button', textContent: 'Erase everything', onclick: async e => { if (!sure) { sure = true; e.target.textContent = 'Tap again to erase me for good'; return; } await erase(); } }),
+      (readiness().then(l => ready.replaceChildren(...l.map(([n, ok]) => el('li', {}, n, el('span', { className: ok ? '' : 'warn', textContent: ok ? 'Ready' : 'Not yet' }))))), null)];
+  }
+};
+function brainCards(chosen, onPick) {
+  return Object.entries(BRAINS).map(([id, b]) => el('label', { className: 'brain' }, el('input', { type: 'radio', name: 'brain', value: id, checked: id === chosen, onchange: () => onPick(id) }), el('b', { textContent: b.name }), el('span', { textContent: `${b.mb} MB` }), el('small', { textContent: b.about })));
+}
+function show(name) {
+  tab = name; document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+  $('page').setAttribute('aria-labelledby', 'tab-' + name); $('page').replaceChildren(...PAGES[name]().filter(Boolean)); if (!$('sheet').open) $('sheet').showModal(); $('page').scrollTop = 0;
+}
+async function erase() {
+  ears.close(); mouth.stop(); try { await brain.w?.exit(); } catch { /* fine */ }
+  base.close(); await new Promise(r => { const d = indexedDB.deleteDatabase('astra'); d.onsuccess = d.onerror = d.onblocked = r; });
+  for (const k of await caches.keys()) await caches.delete(k);
+  try { const root = await navigator.storage.getDirectory(); for await (const n of root.keys()) await root.removeEntry(n, { recursive: true }); } catch { /* nothing stored */ }
+  localStorage.clear(); location.reload();
+}
+
+/* ------------------------------------------------------------------
+   Waking up
+------------------------------------------------------------------- */
+async function wakeUp(again = false) {
+  $('setup').hidden = true; $('app').hidden = false; refresh(); setMode('waking'); $('status').textContent = 'Waking up'; interrupt();
+  try {
+    if (again || !brain.w || brain.id !== me.brain) await brain.load(me.brain, (n, total) => { if (n < total) $('status').textContent = `Downloading ${Math.round(n / 1e6)} of ${Math.round(total / 1e6)} MB`; });
+  } catch (e) { console.error(e); flag(''); $('status').textContent = 'Asleep'; setMode('off', 'My brain could not start'); bubble('her', explain(e)); return; }
+  $('status').textContent = 'Reading my notes';
+  const b = bubble('her'); b.a.classList.add('wait');
+  brain.greeting = brain.begin({ onText: t => { b.a.classList.remove('wait'); b.set(myself(t).trimStart()); } }).then(async t => { t = myself(t); b.a.classList.remove('wait'); b.set(t || `Hello${me.name ? ', ' + me.name : ''}.`); if (t) await keep('her', t); if (mouth.open && t) mouth.say(t); return t; })
+    .catch(e => { console.error(e); b.a.classList.remove('wait'); b.set(`Hello${me.name ? ', ' + me.name : ''}.`); }).finally(() => { brain.greeting = null; });
+  await brain.greeting; flag(''); localStorage.removeItem('astra-falls');
+  $('status').textContent = 'Ready'; if (mode === 'waking') setMode('ready');
+  setTimeout(() => lookForUpdate().catch(() => {}), 6000);
+  if (localStorage.getItem('astra-voice-try')) { localStorage.removeItem('astra-voice-try'); me.voice = ''; keepSettings(); localStorage.setItem('astra-voice-asked', '1'); bubble('her').set('My natural voice was too much for this phone together with my brain, so I went back to the phone\'s voice. With the Light brain in Settings it may fit.'); }
+  else if (natural.wanted() && VOICES.includes(me.voice.slice(8))) natural.load();
+  else if (!localStorage.getItem('astra-voice-asked')) { localStorage.setItem('astra-voice-asked', '1'); offerVoice(); }
+  if (mind.messages.length < 6) chips(['What can you do?', 'Remember that…', 'Remind me in 10 minutes to stretch']);
+  ring();
+}
+
+async function firstRun(problem) {
+  $('setup').hidden = false; $('app').hidden = true;
+  const size = () => { $('size').textContent = `${BRAINS[me.brain].mb + EARS_MB + PARTS_MB} MB in all, so use Wi-Fi. That covers my brain, my hearing and the parts that run them.`; };
+  if (problem) { $('setupError').hidden = false; $('setupError').textContent = problem; }
+  $('brains').append(...brainCards(me.brain, id => { me.brain = id; size(); })); size(); $('firstName').value = me.name;
+  if (isPhoneApple && !isInstalled) { $('homeStep').hidden = false; $('begin').hidden = true; $('stayHere').onclick = () => { $('homeStep').hidden = true; $('begin').hidden = false; }; }
+  $('begin').onsubmit = async e => {
+    e.preventDefault(); mouth.unlock(); me.name = $('firstName').value.trim(); $('setupError').hidden = true; $('begin').hidden = true; $('progress').hidden = false;
+    const b = BRAINS[me.brain], whole = (b.mb + EARS_MB + PARTS_MB) * 1e6; let core = 0, ear = 0;
+    const paint = text => { $('fill').style.width = Math.min(100, (core + ear) / whole * 100) + '%'; if (text) $('stage').textContent = text; };
+    try {
+      await keepSettings(); stayAwake(true); navigator.storage?.persist?.().catch(() => {});
+      const est = await navigator.storage?.estimate?.().catch(() => null);
+      if (est?.quota && est.quota - est.usage < whole * 1.02) throw Object.assign(Error('No space'), { name: 'QuotaExceededError' });
+      paint('Fetching the parts that run me'); for (const p of ['engine', ...engineParts(), 'hearing', 'hearingGlue', 'hearingCore', 'pdf', 'pdfWorker']) { await part(p); core += 5e6; paint(); }
+      const before = core; paint('Learning to hear'); await ears.load(n => { ear = n; paint(); }); ear = EARS_MB * 1e6; ears.rest();
+      await brain.load(me.brain, (n, total) => { core = before + n; paint(n < total ? `Downloading my brain: ${Math.round(n / 1e6)} of ${Math.round(total / 1e6)} MB` : 'Waking up'); });
+      me.awake = true; await keepSettings(); core = whole; paint('Waking up'); await wakeUp();
+    } catch (err) { console.error(err); flag(''); $('progress').hidden = true; $('begin').hidden = false; $('setupError').hidden = false; $('setupError').textContent = explain(err); }
+    finally { stayAwake(false); }
+  };
+}
+
+function wire() {
+  const q = $('q'), grow = () => { q.style.height = 'auto'; q.style.height = Math.min(132, q.scrollHeight) + 'px'; };
+  $('ask').onsubmit = e => { e.preventDefault(); const t = q.value; q.value = ''; grow(); submit(t); };
+  q.oninput = grow; q.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('ask').requestSubmit(); } };
+  q.onfocus = () => { if (matchMedia('(pointer:coarse)').matches) document.body.classList.add('typing'); setTimeout(toEnd, 250); };
+  q.onblur = () => setTimeout(() => { if (document.activeElement !== q) document.body.classList.remove('typing'); }, 120);
+  $('send').onpointerdown = e => e.preventDefault(); // keeps the keyboard up while sending
+  $('talk').onclick = () => { mouth.unlock(); ears.warm(); if (mode === 'hearing') { ears.close(); setMode('ready'); } else if (mode === 'speaking' || mode === 'thinking') interrupt(); else if (mode === 'ready' || mode === 'off') { if (hands.on) { hands.until = Date.now() + 9000; chime([880]); setMode('ready', "I'm here. Go ahead."); } else listenOnce(); } };
+  $('handsfree').onclick = () => { mouth.unlock(); ears.warm(); if (hands.on) { hands.set(false); setMode('ready'); } else hands.start(); };
+  const voiceButton = () => { $('aloud').setAttribute('aria-pressed', me.aloud); $('aloud').lastElementChild.textContent = me.aloud ? 'Voice on' : 'Voice off'; };
+  $('aloud').onclick = () => { me.aloud = !me.aloud; if (!me.aloud) mouth.stop(); keepSettings(); voiceButton(); }; voiceButton();
+  $('memories').onclick = () => show('memory'); $('gear').onclick = () => show('settings'); $('shut').onclick = () => $('sheet').close();
+  document.querySelectorAll('[role=tab]').forEach(b => { b.onclick = () => show(b.dataset.tab); }); $('sheet').onclose = () => { tidyThoughts(); };
+  addEventListener('resize', drawSky); setInterval(ring, 5000);
+  addEventListener('pagehide', () => { const s = starting; flag(''); starting = s; });
+  document.addEventListener('visibilitychange', () => { const s = starting; if (document.hidden) { ears.close(); flag(''); starting = s; } else { if (s) flag(s); ring(); if (hands.on) { stayAwake(true); hands.resume(); } } });
+  window.speechSynthesis?.addEventListener?.('voiceschanged', () => {});
+  const vv = window.visualViewport; if (vv && isPhoneApple) { const fit = () => { $('app').style.height = document.body.classList.contains('typing') ? vv.height + 'px' : ''; scrollTo(0, 0); }; vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+}
+
+async function start() {
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    try {
+      const taken = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+      await navigator.serviceWorker.register('sw.js'); await Promise.race([navigator.serviceWorker.ready, wait(4000)]);
+      if (!navigator.serviceWorker.controller) await Promise.race([taken, wait(3000)]);
+      if (!self.crossOriginIsolated && navigator.serviceWorker.controller && !sessionStorage.getItem('astra-reloaded')) { sessionStorage.setItem('astra-reloaded', '1'); location.reload(); return; }
+    } catch (e) { console.warn('No offline helper here:', e.message); }
+  }
+  base = await openBase(); Object.assign(me, await tx('kv', 'readonly', s => s.get('me')) || {}); fixPersonality();
+  if (!BRAINS[me.brain]) me.brain = 'standard';
+  for (const t of TABLES) mind[t] = await tx(t, 'readonly', s => s.getAll());
+  mind.messages.sort((a, b) => a.created - b.created); mind.facts.sort((a, b) => a.created - b.created); mind.notes.sort((a, b) => a.created - b.created);
+  wire(); refresh(); paintStar();
+  const crashed = localStorage.getItem('astra-loading');
+  if (me.awake && !crashed) {
+    mind.messages.slice(-12).forEach((m, i, a) => { if (!i || !same(new Date(m.created), new Date(a[i - 1].created))) log.append(el('div', { className: 'day', textContent: ago(m.created) })); bubble(m.role, m.text); });
+    await wakeUp();
+  } else {
+    flag(''); let why = '';
+    if (crashed) {
+      const falls = +(localStorage.getItem('astra-falls') || 0) + 1; localStorage.setItem('astra-falls', falls);
+      why = 'The phone closed me while my brain was starting, which usually means it ran out of memory. The Light brain should fit.';
+      if (crashed !== 'standard' || falls > 1) { me.gentle = true; why = 'The phone closed me again while I was starting. This time I will use one processor core, which is slower but gentler. Closing other apps helps too.'; }
+      if (crashed === 'standard') me.brain = 'light';
+    }
+    await firstRun(why);
+  }
+}
+start().catch(e => { console.error(e); document.body.dataset.mode = 'off'; toast(`I couldn't start: ${e.message}`); });
+</script>
+</body>
+</html>
